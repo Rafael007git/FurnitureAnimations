@@ -56,9 +56,11 @@ namespace FurnitureAnimations
             new List<CharacterCustomization>();
 
         // Смещения и радиусы объёмных зон для приведения дистанции к поверхности кожи
-        private const float PelvisBackOffset = 0.04f; // Сдвиг центра таза на 4 см назад к ягодицам
-        private const float PelvisSurfaceRadius = 0.09f; // Средний радиус мягких тканей таза/ягодиц
-        private const float ThighSurfaceRadius = 0.08f; // Средний радиус мягких тканей бедра
+        private const float PelvisSideOffset = 0.08f;  // 8 см влево/вправо от центра таза
+        private const float PelvisBackOffset = 0.07f;  // 7 см назад в область ягодиц
+        private const float PelvisDownOffset = 0.03f;  // 3 см вниз от кости pelvis
+        private const float PelvisSurfaceRadius = 0.095f; // Радиус полусферы (~19 см диаметр)
+        private const float ThighSurfaceRadius = 0.08f;  // Средний радиус мягких тканей бедра
 
         private static float _nextFurnitureSampleTime;
         private static float _nextFreePoseSampleTime;
@@ -66,11 +68,9 @@ namespace FurnitureAnimations
         private const float MaxScanDistance = 0.45f;
 
         private static readonly Dictionary<string, float> _impactCooldowns = new Dictionary<string, float>();
-        private const float PainContactRadius = 0.06f;
         private const float MinImpactSpeed = 0.65f;
         private const float MaxImpactSpeed = 2.40f;
         private const float ImpactCooldown = 0.35f;
-
 
         public static void Tick(Dictionary<Furniture, List<FurnitureMultiSeatManager.SeatSlot>> furnitureSlots)
         {
@@ -191,66 +191,113 @@ namespace FurnitureAnimations
         {
             if (!srcPos.HasValue) return;
 
-            Vector3? tgtPos = ResolveZonePos(tgtRig, targetZone, srcPos);
-            if (!tgtPos.HasValue) return;
+            if (targetZone == "Pelvis")
+            {
+                if (tgtRig.Pelvis != null)
+                {
+                    Vector3 fwd = tgtRig.Pelvis.forward;
+                    Vector3 right = tgtRig.Pelvis.right;
+                    Vector3 up = tgtRig.Pelvis.up;
 
-            Vector3 relVec = srcPos.Value - tgtPos.Value;
+                    Vector3 baseBack = tgtRig.Pelvis.position - fwd * PelvisBackOffset - up * PelvisDownOffset;
+                    Vector3 lPelvis = baseBack - right * PelvisSideOffset;
+                    Vector3 rPelvis = baseBack + right * PelvisSideOffset;
 
-            // Для Pectorals игнорируем контакты со стороны спины (если точка ушла назад за плоскость груди)
+                    Vector3 nearestPelvis = (srcPos.Value - lPelvis).sqrMagnitude <= (srcPos.Value - rPelvis).sqrMagnitude
+                        ? lPelvis
+                        : rPelvis;
+
+                    EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Pelvis", "Pelvis", nearestPelvis, dt);
+                }
+                return;
+            }
+
+            if (targetZone == "Thighs")
+            {
+                Vector3? lThigh = ResolveSingleThighPos(tgtRig.LeftThighBend, tgtRig.LeftShin, srcPos.Value);
+                Vector3? rThigh = ResolveSingleThighPos(tgtRig.RightThighBend, tgtRig.RightShin, srcPos.Value);
+                EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Thighs", "LeftThigh", lThigh, dt);
+                EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Thighs", "RightThigh", rThigh, dt);
+                return;
+            }
+
             if (targetZone == "Pectorals")
+            {
+                Vector3 fwd = tgtRig.Pelvis != null ? tgtRig.Pelvis.forward : Vector3.forward;
+                Vector3 up = tgtRig.Pelvis != null ? tgtRig.Pelvis.up : Vector3.up;
+                Vector3 offset = fwd * 0.07f - up * 0.02f;
+                Vector3? lPec = tgtRig.LeftPectoral != null ? (Vector3?)(tgtRig.LeftPectoral.position + offset) : null;
+                Vector3? rPec = tgtRig.RightPectoral != null ? (Vector3?)(tgtRig.RightPectoral.position + offset) : null;
+                EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Pectorals", "LeftPectoral", lPec, dt);
+                EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Pectorals", "RightPectoral", rPec, dt);
+                return;
+            }
+            Vector3? tgtPos = ResolveZonePos(tgtRig, targetZone, srcPos);
+            EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, targetZone, targetZone, tgtPos, dt);
+        }
+        private static Vector3? ResolveSingleThighPos(Transform thighBend, Transform shin, Vector3 refPos)
+        {
+            if (thighBend == null || shin == null) return null;
+            Vector3 thighStart = Vector3.Lerp(thighBend.position, shin.position, 0.20f);
+            Vector3 ab = shin.position - thighStart;
+            float sqrLen = ab.sqrMagnitude;
+            if (sqrLen < 1e-6f) return thighStart;
+            float t = Mathf.Clamp01(Vector3.Dot(refPos - thighStart, ab) / sqrLen);
+            return thighStart + ab * t;
+        }
+        private static void EvaluateConcreteTarget(
+        CharacterCustomization src, string logicalSourceZone, string uniqueSourceId, Vector3 srcPos,
+        CharacterCustomization tgt, CharacterRigCache tgtRig,
+        string logicalTargetZone, string uniqueTargetId, Vector3? tgtPos,
+        float dt)
+        {
+            if (!tgtPos.HasValue) return;
+            Vector3 relVec = srcPos - tgtPos.Value;
+            // Для груди отсекаем ложные срабатывания со стороны спины
+            if (logicalTargetZone == "Pectorals")
             {
                 Vector3 chestForward = tgtRig.Pelvis != null ? tgtRig.Pelvis.forward : Vector3.forward;
                 if (Vector3.Dot(relVec, chestForward) < -0.03f) return;
             }
-
-            string key = $"{src.GetInstanceID()}_{uniqueSourceId}_{tgt.GetInstanceID()}_{targetZone}";
-
+            string key = $"{src.GetInstanceID()}{uniqueSourceId}{tgt.GetInstanceID()}_{uniqueTargetId}";
             Vector3 prevRel = _prevRelVectors.TryGetValue(key, out Vector3 v) ? v : relVec;
             _prevRelVectors[key] = relVec;
-
-            float surfaceRadius = GetZoneSurfaceRadius(targetZone);
+            float surfaceRadius = GetZoneSurfaceRadius(logicalTargetZone);
             float dist = Mathf.Max(0f, relVec.magnitude - surfaceRadius);
             float prevDist = Mathf.Max(0f, prevRel.magnitude - surfaceRadius);
-
             if (dist <= MaxScanDistance || prevDist <= MaxScanDistance)
             {
                 float relativeSpeed = Vector3.Distance(relVec, prevRel) / dt;
-                // Передаём uniqueSourceId ("LeftHand" / "RightHand"), чтобы руки не перебивали друг друга в интерпретаторе
-                LoveKinematicBridge.RaiseSample(src, uniqueSourceId, tgt, targetZone, dist, relativeSpeed);
+                LoveKinematicBridge.RaiseSample(src, uniqueSourceId, tgt, uniqueTargetId, dist, relativeSpeed);
             }
-
             // Проверка болевого импульса (шлепок или пощёчина)
             if (logicalSourceZone == "Hands" &&
-                (targetZone == "Pectorals" || targetZone == "Thighs" || targetZone == "Pelvis" || targetZone == "Mouth"))
+            (logicalTargetZone == "Pectorals" || logicalTargetZone == "Thighs" || logicalTargetZone == "Pelvis" || logicalTargetZone == "Mouth"))
             {
-                float contactRadius = GetPainContactRadius(targetZone);
+                float contactRadius = GetPainContactRadius(logicalTargetZone);
                 float closingSpeed = (prevDist - dist) / dt;
-
                 if (dist <= contactRadius && closingSpeed >= MinImpactSpeed && closingSpeed <= 8.0f)
                 {
                     if (!_impactCooldowns.TryGetValue(key, out float nextAllowed) || Time.time >= nextAllowed)
                     {
                         _impactCooldowns[key] = Time.time + ImpactCooldown;
                         float intensity = Mathf.InverseLerp(MinImpactSpeed, MaxImpactSpeed, closingSpeed);
-                        LoveKinematicBridge.RaiseImpact(src, uniqueSourceId, tgt, targetZone, intensity);
+                        LoveKinematicBridge.RaiseImpact(src, uniqueSourceId, tgt, logicalTargetZone, intensity);
                     }
                 }
             }
         }
-
         private static float GetPainContactRadius(string zone)
         {
             switch (zone)
             {
                 case "Pectorals": return 0.25f;
                 case "Thighs": return 0.13f;
-                case "Pelvis": return 0.13f;
+                case "Pelvis": return 0.18f;
                 case "Mouth": return 0.14f;
                 default: return 0.12f;
             }
         }
-
-
         private static float GetZoneSurfaceRadius(string zone)
         {
             switch (zone)
@@ -260,81 +307,65 @@ namespace FurnitureAnimations
                 default: return 0f;
             }
         }
-
         private static Vector3? ResolveZonePos(CharacterRigCache r, string zone, Vector3? refPos)
         {
             switch (zone)
             {
                 case "Mouth":
                     return r.TongueTip != null ? (Vector3?)r.TongueTip.position : null;
-
                 case "Hands":
                     return PickNearest(
-                        r.LeftHand != null ? (Vector3?)r.LeftHand.position : null,
-                        r.RightHand != null ? (Vector3?)r.RightHand.position : null,
-                        refPos);
-
+                    r.LeftHand != null ? (Vector3?)r.LeftHand.position : null,
+                    r.RightHand != null ? (Vector3?)r.RightHand.position : null,
+                    refPos);
                 case "Feet":
                     return PickNearest(
-                        r.LeftFoot != null ? (Vector3?)r.LeftFoot.position : null,
-                        r.RightFoot != null ? (Vector3?)r.RightFoot.position : null,
-                        refPos);
-
+                    r.LeftFoot != null ? (Vector3?)r.LeftFoot.position : null,
+                    r.RightFoot != null ? (Vector3?)r.RightFoot.position : null,
+                    refPos);
                 case "Pectorals":
                     Vector3 fwd = r.Pelvis != null ? r.Pelvis.forward : Vector3.forward;
                     Vector3 up = r.Pelvis != null ? r.Pelvis.up : Vector3.up;
                     Vector3 breastOffset = fwd * 0.07f - up * 0.02f;
                     return PickNearest(
-                        r.LeftPectoral != null ? (Vector3?)(r.LeftPectoral.position + breastOffset) : null,
-                        r.RightPectoral != null ? (Vector3?)(r.RightPectoral.position + breastOffset) : null,
-                        refPos);
-
+                    r.LeftPectoral != null ? (Vector3?)(r.LeftPectoral.position + breastOffset) : null,
+                    r.RightPectoral != null ? (Vector3?)(r.RightPectoral.position + breastOffset) : null,
+                    refPos);
                 case "Thighs":
                     return GetNearestThighPoint(r, refPos);
-
                 case "Vagina":
                     return r.Vagina != null ? (Vector3?)r.Vagina.position : null;
-
                 case "Clitoris":
                     return r.Clitoris != null ? (Vector3?)r.Clitoris.position : null;
-
                 case "Pelvis":
                     if (r.Pelvis == null) return null;
                     return (Vector3?)(r.Pelvis.position - r.Pelvis.forward * PelvisBackOffset);
-
                 default:
                     return null;
             }
         }
-
         private static Vector3? GetNearestThighPoint(CharacterRigCache r, Vector3? refPos)
         {
             Vector3? l = ClosestPointOnSegment(r.LeftThighBend, r.LeftShin, refPos);
             Vector3? re = ClosestPointOnSegment(r.RightThighBend, r.RightShin, refPos);
             return PickNearest(l, re, refPos);
         }
-
         private static Vector3? ClosestPointOnSegment(Transform a, Transform b, Vector3? p)
         {
             if (a == null || b == null) return null;
             if (!p.HasValue) return (a.position + b.position) * 0.5f;
-
             Vector3 ab = b.position - a.position;
             float sqrLen = ab.sqrMagnitude;
             if (sqrLen < 1e-6f) return a.position;
-
             float t = Mathf.Clamp01(Vector3.Dot(p.Value - a.position, ab) / sqrLen);
             return a.position + ab * t;
         }
-
         private static CharacterRigCache GetOrBuildRig(CharacterCustomization cc)
         {
             if (_rigCache.TryGetValue(cc, out var cached) && cached.Pelvis != null)
                 return cached;
-
             var rig = new CharacterRigCache();
             Transform liveHip = null;
-
             if (cc.bonesNeedSave != null)
             {
                 foreach (Transform t in cc.bonesNeedSave)
