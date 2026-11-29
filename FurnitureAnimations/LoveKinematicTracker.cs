@@ -159,45 +159,97 @@ namespace FurnitureAnimations
             for (int k = 0; k < LoveSensorCatalog.ActivePairs.Count; k++)
             {
                 var pair = LoveSensorCatalog.ActivePairs[k];
-                Vector3? prelimTgt = ResolveZonePos(tgtRig, pair.TargetZone, null);
-                Vector3? srcPos = ResolveZonePos(srcRig, pair.SourceZone, prelimTgt);
-                Vector3? tgtPos = ResolveZonePos(tgtRig, pair.TargetZone, srcPos);
 
-                if (!srcPos.HasValue || !tgtPos.HasValue) continue;
-
-                Vector3 relVec = srcPos.Value - tgtPos.Value;
-                string key = $"{src.GetInstanceID()}_{pair.SourceZone}_{tgt.GetInstanceID()}_{pair.TargetZone}";
-
-                Vector3 prevRel = _prevRelVectors.TryGetValue(key, out Vector3 v) ? v : relVec;
-                _prevRelVectors[key] = relVec;
-
-                float surfaceRadius = GetZoneSurfaceRadius(pair.TargetZone);
-                float dist = Mathf.Max(0f, relVec.magnitude - surfaceRadius);
-                float prevDist = Mathf.Max(0f, prevRel.magnitude - surfaceRadius);
-
-                if (dist <= MaxScanDistance || prevDist <= MaxScanDistance)
+                if (pair.SourceZone == "Hands")
                 {
-                    float relativeSpeed = Vector3.Distance(relVec, prevRel) / dt;
-                    LoveKinematicBridge.RaiseSample(src, pair.SourceZone, tgt, pair.TargetZone, dist, relativeSpeed);
+                    EvaluateSingleLimb(src, "LeftHand", srcRig.LeftHand, tgt, tgtRig, pair.TargetZone, dt);
+                    EvaluateSingleLimb(src, "RightHand", srcRig.RightHand, tgt, tgtRig, pair.TargetZone, dt);
                 }
-
-                // Проверка болевого импульса (шлепок или пощёчина)
-                if (pair.SourceZone == "Hands" &&
-                    (pair.TargetZone == "Pectorals" || pair.TargetZone == "Thighs" || pair.TargetZone == "Pelvis" || pair.TargetZone == "Mouth"))
+                else
                 {
-                    float closingSpeed = (prevDist - dist) / dt;
-                    if (dist <= PainContactRadius && closingSpeed >= MinImpactSpeed)
+                    Vector3? prelimTgt = ResolveZonePos(tgtRig, pair.TargetZone, null);
+                    Vector3? srcPos = ResolveZonePos(srcRig, pair.SourceZone, prelimTgt);
+                    EvaluateSinglePoint(src, pair.SourceZone, pair.SourceZone, srcPos, tgt, tgtRig, pair.TargetZone, dt);
+                }
+            }
+        }
+
+        private static void EvaluateSingleLimb(
+            CharacterCustomization src,
+            string limbId, Transform limbTransform,
+            CharacterCustomization tgt, CharacterRigCache tgtRig,
+            string targetZone, float dt)
+        {
+            if (limbTransform == null) return;
+            EvaluateSinglePoint(src, "Hands", limbId, limbTransform.position, tgt, tgtRig, targetZone, dt);
+        }
+
+        private static void EvaluateSinglePoint(
+            CharacterCustomization src, string logicalSourceZone, string uniqueSourceId, Vector3? srcPos,
+            CharacterCustomization tgt, CharacterRigCache tgtRig,
+            string targetZone, float dt)
+        {
+            if (!srcPos.HasValue) return;
+
+            Vector3? tgtPos = ResolveZonePos(tgtRig, targetZone, srcPos);
+            if (!tgtPos.HasValue) return;
+
+            Vector3 relVec = srcPos.Value - tgtPos.Value;
+
+            // Для Pectorals игнорируем контакты со стороны спины (если точка ушла назад за плоскость груди)
+            if (targetZone == "Pectorals")
+            {
+                Vector3 chestForward = tgtRig.Pelvis != null ? tgtRig.Pelvis.forward : Vector3.forward;
+                if (Vector3.Dot(relVec, chestForward) < -0.03f) return;
+            }
+
+            string key = $"{src.GetInstanceID()}_{uniqueSourceId}_{tgt.GetInstanceID()}_{targetZone}";
+
+            Vector3 prevRel = _prevRelVectors.TryGetValue(key, out Vector3 v) ? v : relVec;
+            _prevRelVectors[key] = relVec;
+
+            float surfaceRadius = GetZoneSurfaceRadius(targetZone);
+            float dist = Mathf.Max(0f, relVec.magnitude - surfaceRadius);
+            float prevDist = Mathf.Max(0f, prevRel.magnitude - surfaceRadius);
+
+            if (dist <= MaxScanDistance || prevDist <= MaxScanDistance)
+            {
+                float relativeSpeed = Vector3.Distance(relVec, prevRel) / dt;
+                // Передаём uniqueSourceId ("LeftHand" / "RightHand"), чтобы руки не перебивали друг друга в интерпретаторе
+                LoveKinematicBridge.RaiseSample(src, uniqueSourceId, tgt, targetZone, dist, relativeSpeed);
+            }
+
+            // Проверка болевого импульса (шлепок или пощёчина)
+            if (logicalSourceZone == "Hands" &&
+                (targetZone == "Pectorals" || targetZone == "Thighs" || targetZone == "Pelvis" || targetZone == "Mouth"))
+            {
+                float contactRadius = GetPainContactRadius(targetZone);
+                float closingSpeed = (prevDist - dist) / dt;
+
+                if (dist <= contactRadius && closingSpeed >= MinImpactSpeed && closingSpeed <= 8.0f)
+                {
+                    if (!_impactCooldowns.TryGetValue(key, out float nextAllowed) || Time.time >= nextAllowed)
                     {
-                        if (!_impactCooldowns.TryGetValue(key, out float nextAllowed) || Time.time >= nextAllowed)
-                        {
-                            _impactCooldowns[key] = Time.time + ImpactCooldown;
-                            float intensity = Mathf.InverseLerp(MinImpactSpeed, MaxImpactSpeed, closingSpeed);
-                            LoveKinematicBridge.RaiseImpact(src, pair.SourceZone, tgt, pair.TargetZone, intensity);
-                        }
+                        _impactCooldowns[key] = Time.time + ImpactCooldown;
+                        float intensity = Mathf.InverseLerp(MinImpactSpeed, MaxImpactSpeed, closingSpeed);
+                        LoveKinematicBridge.RaiseImpact(src, uniqueSourceId, tgt, targetZone, intensity);
                     }
                 }
             }
         }
+
+        private static float GetPainContactRadius(string zone)
+        {
+            switch (zone)
+            {
+                case "Pectorals": return 0.25f;
+                case "Thighs": return 0.13f;
+                case "Pelvis": return 0.13f;
+                case "Mouth": return 0.14f;
+                default: return 0.12f;
+            }
+        }
+
 
         private static float GetZoneSurfaceRadius(string zone)
         {
