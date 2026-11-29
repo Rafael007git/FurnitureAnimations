@@ -21,8 +21,12 @@ namespace FurnitureAnimations
         {
             new KinematicZonePair("Mouth", "Mouth"),
             new KinematicZonePair("Mouth", "Vagina"),
+            new KinematicZonePair("Mouth", "Pectorals"),
+            new KinematicZonePair("Hands", "Mouth"),
             new KinematicZonePair("Hands", "Pectorals"),
             new KinematicZonePair("Hands", "Thighs"),
+            new KinematicZonePair("Hands", "Pelvis"),
+            new KinematicZonePair("Hands", "Clitoris"),
             new KinematicZonePair("Clitoris", "Vagina")
         };
     }

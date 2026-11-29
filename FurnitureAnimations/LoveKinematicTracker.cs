@@ -9,6 +9,9 @@ namespace FurnitureAnimations
         // source, sourceZone, target, targetZone, distance, relativeSpeed
         public static event Action<CharacterCustomization, string, CharacterCustomization, string, float, float> OnProximitySample;
 
+        // source, sourceZone, target, targetZone, intensity (0..1)
+        public static event Action<CharacterCustomization, string, CharacterCustomization, string, float> OnImpactSample;
+
         internal static void RaiseSample(
             CharacterCustomization source,
             string sourceZone,
@@ -18,6 +21,16 @@ namespace FurnitureAnimations
             float relativeSpeed)
         {
             OnProximitySample?.Invoke(source, sourceZone, target, targetZone, distance, relativeSpeed);
+        }
+
+        internal static void RaiseImpact(
+            CharacterCustomization source,
+            string sourceZone,
+            CharacterCustomization target,
+            string targetZone,
+            float intensity)
+        {
+            OnImpactSample?.Invoke(source, sourceZone, target, targetZone, intensity);
         }
     }
 
@@ -42,10 +55,22 @@ namespace FurnitureAnimations
         private static readonly List<CharacterCustomization> _freePoseBuffer =
             new List<CharacterCustomization>();
 
+        // Смещения и радиусы объёмных зон для приведения дистанции к поверхности кожи
+        private const float PelvisBackOffset = 0.04f; // Сдвиг центра таза на 4 см назад к ягодицам
+        private const float PelvisSurfaceRadius = 0.09f; // Средний радиус мягких тканей таза/ягодиц
+        private const float ThighSurfaceRadius = 0.08f; // Средний радиус мягких тканей бедра
+
         private static float _nextFurnitureSampleTime;
         private static float _nextFreePoseSampleTime;
         private const float SampleInterval = 0.05f; // 20 Гц
         private const float MaxScanDistance = 0.45f;
+
+        private static readonly Dictionary<string, float> _impactCooldowns = new Dictionary<string, float>();
+        private const float PainContactRadius = 0.06f;
+        private const float MinImpactSpeed = 0.65f;
+        private const float MaxImpactSpeed = 2.40f;
+        private const float ImpactCooldown = 0.35f;
+
 
         public static void Tick(Dictionary<Furniture, List<FurnitureMultiSeatManager.SeatSlot>> furnitureSlots)
         {
@@ -141,18 +166,46 @@ namespace FurnitureAnimations
                 if (!srcPos.HasValue || !tgtPos.HasValue) continue;
 
                 Vector3 relVec = srcPos.Value - tgtPos.Value;
-                float dist = relVec.magnitude;
                 string key = $"{src.GetInstanceID()}_{pair.SourceZone}_{tgt.GetInstanceID()}_{pair.TargetZone}";
 
                 Vector3 prevRel = _prevRelVectors.TryGetValue(key, out Vector3 v) ? v : relVec;
                 _prevRelVectors[key] = relVec;
-                float prevDist = prevRel.magnitude;
+
+                float surfaceRadius = GetZoneSurfaceRadius(pair.TargetZone);
+                float dist = Mathf.Max(0f, relVec.magnitude - surfaceRadius);
+                float prevDist = Mathf.Max(0f, prevRel.magnitude - surfaceRadius);
 
                 if (dist <= MaxScanDistance || prevDist <= MaxScanDistance)
                 {
                     float relativeSpeed = Vector3.Distance(relVec, prevRel) / dt;
                     LoveKinematicBridge.RaiseSample(src, pair.SourceZone, tgt, pair.TargetZone, dist, relativeSpeed);
                 }
+
+                // Проверка болевого импульса (шлепок или пощёчина)
+                if (pair.SourceZone == "Hands" &&
+                    (pair.TargetZone == "Pectorals" || pair.TargetZone == "Thighs" || pair.TargetZone == "Pelvis" || pair.TargetZone == "Mouth"))
+                {
+                    float closingSpeed = (prevDist - dist) / dt;
+                    if (dist <= PainContactRadius && closingSpeed >= MinImpactSpeed)
+                    {
+                        if (!_impactCooldowns.TryGetValue(key, out float nextAllowed) || Time.time >= nextAllowed)
+                        {
+                            _impactCooldowns[key] = Time.time + ImpactCooldown;
+                            float intensity = Mathf.InverseLerp(MinImpactSpeed, MaxImpactSpeed, closingSpeed);
+                            LoveKinematicBridge.RaiseImpact(src, pair.SourceZone, tgt, pair.TargetZone, intensity);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static float GetZoneSurfaceRadius(string zone)
+        {
+            switch (zone)
+            {
+                case "Pelvis": return PelvisSurfaceRadius;
+                case "Thighs": return ThighSurfaceRadius;
+                default: return 0f;
             }
         }
 
@@ -194,7 +247,8 @@ namespace FurnitureAnimations
                     return r.Clitoris != null ? (Vector3?)r.Clitoris.position : null;
 
                 case "Pelvis":
-                    return r.Pelvis != null ? (Vector3?)r.Pelvis.position : null;
+                    if (r.Pelvis == null) return null;
+                    return (Vector3?)(r.Pelvis.position - r.Pelvis.forward * PelvisBackOffset);
 
                 default:
                     return null;
