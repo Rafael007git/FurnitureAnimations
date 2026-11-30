@@ -1,4 +1,5 @@
-﻿using System;
+﻿using FurnitureAnimationsMod;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -11,6 +12,21 @@ namespace FurnitureAnimations
 
         // source, sourceZone, target, targetZone, intensity (0..1)
         public static event Action<CharacterCustomization, string, CharacterCustomization, string, float> OnImpactSample;
+
+        private static readonly HashSet<int> _furnitureLockedActors = new HashSet<int>();
+
+        public static void SetFurnitureLock(CharacterCustomization actor, bool locked)
+        {
+            if (actor == null) return;
+            int id = actor.GetInstanceID();
+            if (locked) _furnitureLockedActors.Add(id);
+            else _furnitureLockedActors.Remove(id);
+        }
+
+        public static bool IsFurnitureLocked(CharacterCustomization actor)
+        {
+            return actor != null && _furnitureLockedActors.Contains(actor.GetInstanceID());
+        }
 
         internal static void RaiseSample(
             CharacterCustomization source,
@@ -54,6 +70,10 @@ namespace FurnitureAnimations
 
         private static readonly List<CharacterCustomization> _freePoseBuffer =
             new List<CharacterCustomization>();
+
+        // В поля класса LoveKinematicTracker (диагностика Impact)
+        private static readonly Dictionary<string, (Vector3 src, Vector3 tgt)> _prevWorldPoints =
+            new Dictionary<string, (Vector3 src, Vector3 tgt)>();
 
         // Смещения и радиусы объёмных зон для приведения дистанции к поверхности кожи
         private const float PelvisSideOffset = 0.08f;  // 8 см влево/вправо от центра таза
@@ -265,6 +285,31 @@ namespace FurnitureAnimations
             float surfaceRadius = GetZoneSurfaceRadius(logicalTargetZone);
             float dist = Mathf.Max(0f, relVec.magnitude - surfaceRadius);
             float prevDist = Mathf.Max(0f, prevRel.magnitude - surfaceRadius);
+
+            /* // Внутри EvaluateConcreteTarget (после расчёта dist и prevDist): /*
+            Vector3 prevSrc = srcPos;
+            Vector3 prevTgt = tgtPos.Value;
+            if (_prevWorldPoints.TryGetValue(key, out var prevPts))
+            {
+                prevSrc = prevPts.src;
+                prevTgt = prevPts.tgt;
+            }
+            _prevWorldPoints[key] = (srcPos, tgtPos.Value);
+
+            float srcDelta = Vector3.Distance(srcPos, prevSrc);
+            float tgtDelta = Vector3.Distance(tgtPos.Value, prevTgt);
+            float closingSpeed = (prevDist - dist) / dt;
+
+            if (closingSpeed >= MinImpactSpeed || srcDelta > 0.12f || tgtDelta > 0.12f)
+            {
+                Plugin.Log?.LogInfo(
+                    $"[ImpactDiag] frame={Time.frameCount} | {src.characterName}.{uniqueSourceId} -> {tgt.characterName}.{uniqueTargetId} | " +
+                    $"dist={dist:F3} (prev={prevDist:F3}) | closing={closingSpeed:F2}m/s | " +
+                    $"srcDelta={srcDelta:F3}m {srcPos} | tgtDelta={tgtDelta:F3}m {tgtPos.Value}"
+                );
+            }
+            */// конец диагностики 
+
             if (dist <= MaxScanDistance || prevDist <= MaxScanDistance)
             {
                 float relativeSpeed = Vector3.Distance(relVec, prevRel) / dt;
@@ -278,6 +323,14 @@ namespace FurnitureAnimations
                 float closingSpeed = (prevDist - dist) / dt;
                 if (dist <= contactRadius && closingSpeed >= MinImpactSpeed && closingSpeed <= 8.0f)
                 {
+                    Plugin.Log?.LogInfo(
+                        $"[ImpactDiag] frame={Time.frameCount} | " +
+                        $"src={src.characterName}({src.GetInstanceID()}).{uniqueSourceId} -> " +
+                        $"tgt={tgt.characterName}({tgt.GetInstanceID()}).{uniqueTargetId} | " +
+                        $"dist={dist:F3} prevDist={prevDist:F3} closing={closingSpeed:F2}m/s | " +
+                        $"srcPelvis={tgtRig?.Pelvis?.position}"
+                    );
+
                     if (!_impactCooldowns.TryGetValue(key, out float nextAllowed) || Time.time >= nextAllowed)
                     {
                         _impactCooldowns[key] = Time.time + ImpactCooldown;

@@ -1,7 +1,9 @@
-﻿using System;
+﻿using FurnitureAnimations;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using UnityEngine.AI;
 
 namespace FurnitureAnimationsMod
 {
@@ -35,9 +37,18 @@ namespace FurnitureAnimationsMod
         internal int _totalTargetFrames = 0;
         internal bool _reversing = false;
 
+        private Behaviour _thirdPerson;
+        private bool _wasThirdPersonEnabled;
+
         // private Vector3 _baseWorldPos;
         // private Quaternion _baseWorldRot;
         // private Quaternion _modelRotationModifier;
+
+        // Поля в FurnitureAnimationPlayer:
+        private UnityEngine.AI.NavMeshAgent _navAgent;
+        private bool _wasNavAgentEnabled;
+        private Rigidbody _rb;
+        private bool _wasKinematic;
 
         private readonly Dictionary<string, Transform> _boneCache = new Dictionary<string, Transform>();
 
@@ -60,6 +71,8 @@ namespace FurnitureAnimationsMod
             _isPreviewMode = false;
 
             CharacterStateHelper.SetLastAnimatedClip(character, animationName);
+
+            LockExternalMovement();
 
             // --- СВЕРХТОЧНЫЙ ПЕРЕХВАТ И ОЖИВЛЕНИЕ РАДАРА ---
             var existingRadar = _character.gameObject.GetComponent<AnimationRadar>();
@@ -396,6 +409,11 @@ namespace FurnitureAnimationsMod
                 return;
             }
 
+            // Страховка: удерживаем NavMeshAgent выключенным и Rigidbody кинематическим каждый кадр
+            if (_navAgent != null && _navAgent.enabled) _navAgent.enabled = false;
+            if (_thirdPerson != null && _thirdPerson.enabled) _thirdPerson.enabled = false;
+            if (_rb != null && !_rb.isKinematic) _rb.isKinematic = true;
+
             // 1. СТРОГАЯ СИСТЕМНАЯ НУЛЕВАЯ БАЗА
             int totalTransitions = _animData.deltas.Count;
             if (totalTransitions < 1) return;
@@ -700,6 +718,9 @@ namespace FurnitureAnimationsMod
                 _character.anim.enabled = true;
                 _character.anim.speed = 1f;
             }
+
+            UnlockExternalMovement();
+
             Plugin.Log.LogInfo("[LocalPlayer] Animation engine deactivated, control returned to native Unity.");
         }
 
@@ -790,6 +811,69 @@ namespace FurnitureAnimationsMod
                     _character.transform.position = _targetFurniture.transform.TransformPoint(_localBasePos);
                     _character.transform.rotation = _targetFurniture.transform.rotation * _localBaseRot;
                 }
+            }
+        }
+
+        // Вызвать при старте анимации (в Play):
+        private void LockExternalMovement()
+        {
+            if (_character == null) return;
+
+            LoveKinematicBridge.SetFurnitureLock(_character, true);
+
+            if (_navAgent == null)
+            {
+                _navAgent = _character.GetComponent<NavMeshAgent>();
+                if (_navAgent != null)
+                    _wasNavAgentEnabled = _navAgent.enabled;
+            }
+            if (_navAgent != null)
+                _navAgent.enabled = false;
+
+            if (_thirdPerson == null)
+            {
+                _thirdPerson = _character.GetComponent("ThirdPersonCharacter") as Behaviour;
+                if (_thirdPerson != null)
+                    _wasThirdPersonEnabled = _thirdPerson.enabled;
+            }
+
+            if (_thirdPerson != null)
+                _thirdPerson.enabled = false;
+
+            if (_rb == null)
+            {
+                _rb = _character.GetComponent<Rigidbody>();
+                if (_rb != null)
+                    _wasKinematic = _rb.isKinematic;
+            }
+            if (_rb != null)
+            {
+                _rb.isKinematic = true;
+                _rb.velocity = Vector3.zero;
+            }
+        }
+
+        // Вызвать при остановке анимации (в Stop / OnDestroy):
+        private void UnlockExternalMovement()
+        {
+            LoveKinematicBridge.SetFurnitureLock(_character, false);
+
+            if (_navAgent != null)
+            {
+                _navAgent.enabled = _wasNavAgentEnabled;
+                _navAgent = null;
+            }
+
+            if (_thirdPerson != null)
+            {
+                _thirdPerson.enabled = _wasThirdPersonEnabled;
+                _thirdPerson = null;
+            }
+
+            if (_rb != null)
+            {
+                _rb.isKinematic = _wasKinematic;
+                _rb = null;
             }
         }
 

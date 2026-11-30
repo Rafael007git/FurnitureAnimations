@@ -1,6 +1,7 @@
 ﻿using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using CompanionEmotionsMod;
 using FurnitureAnimations;
 using HarmonyLib;
 
@@ -14,7 +15,7 @@ namespace FurnitureAnimationsMod
     {
         public const string PluginGuid = "com.lorifel007.furnitureanimations";
         public const string PluginName = "Furniture Animations Mod";
-        public const string PluginVersion = "1.13.4";
+        public const string PluginVersion = "1.13.5";
 
         public static ManualLogSource Log;
         private Harmony harmony;
@@ -32,6 +33,8 @@ namespace FurnitureAnimationsMod
             Log.LogInfo("[FurnitureMod] Initializing plugin...");
 
             EditorUiManager.Initialize();
+
+            this.gameObject.AddComponent<PelvisConflictTracer>();
 
             try
             {
@@ -84,4 +87,5 @@ namespace FurnitureAnimationsMod
             harmony?.UnpatchSelf();
         }
     }
+
 }

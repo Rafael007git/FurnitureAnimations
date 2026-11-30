@@ -1,5 +1,6 @@
 ﻿using FurnitureAnimationsMod;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace CompanionEmotionsMod
@@ -152,4 +153,58 @@ namespace CompanionEmotionsMod
 
         private static float DistPos(Transform a, Vector3? b) => (a != null && b.HasValue) ? Vector3.Distance(a.position, b.Value) : -1f;
     }
+
+    public class PelvisConflictTracer : MonoBehaviour
+    {
+        private static Vector3 _lastRootPos;
+        private static Vector3 _lastHipPos;
+        private static Transform _cachedHip;
+        private static CharacterCustomization _cachedActor;
+
+        private void Update() => CheckPhase("Update");
+        private void LateUpdate() => CheckPhase("LateUpdate");
+
+        private static void CheckPhase(string phase)
+        {
+            if (_cachedActor == null)
+            {
+                foreach (var c in UnityEngine.Object.FindObjectsOfType<CharacterCustomization>())
+                {
+                    if (c != null && c.characterName == "Miss P")
+                    {
+                        _cachedActor = c;
+                        _cachedHip = c.GetComponentsInChildren<Transform>(true)
+                            .FirstOrDefault(t => t.name == "hip" || t.name == "pelvis" || t.name == "Pelvis");
+
+                        var comps = c.GetComponents<Component>()
+                            .Select(comp => comp == null ? "null" : comp.GetType().Name);
+                        Plugin.Log?.LogInfo($"[PelvisConflict] Miss P root components: {string.Join(", ", comps)}");
+
+                        var anim = c.GetComponentInChildren<Animator>();
+                        if (anim != null)
+                        {
+                            Plugin.Log?.LogInfo($"[PelvisConflict] Animator: enabled={anim.enabled}, applyRootMotion={anim.applyRootMotion}");
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (_cachedActor == null) return;
+
+            Vector3 rootPos = _cachedActor.transform.position;
+            Vector3 hipPos = _cachedHip != null ? _cachedHip.position : rootPos;
+
+            if (Vector3.Distance(rootPos, _lastRootPos) > 0.05f || Vector3.Distance(hipPos, _lastHipPos) > 0.05f)
+            {
+                Plugin.Log?.LogInfo(
+                    $"[PelvisConflict] frame={Time.frameCount} phase={phase} | " +
+                    $"root={rootPos:F3} | hip={hipPos:F3}"
+                );
+                _lastRootPos = rootPos;
+                _lastHipPos = hipPos;
+            }
+        }
+    }
+
 }
