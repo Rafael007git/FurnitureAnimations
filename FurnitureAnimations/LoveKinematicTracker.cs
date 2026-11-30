@@ -71,10 +71,6 @@ namespace FurnitureAnimations
         private static readonly List<CharacterCustomization> _freePoseBuffer =
             new List<CharacterCustomization>();
 
-        // В поля класса LoveKinematicTracker (диагностика Impact)
-        private static readonly Dictionary<string, (Vector3 src, Vector3 tgt)> _prevWorldPoints =
-            new Dictionary<string, (Vector3 src, Vector3 tgt)>();
-
         // Смещения и радиусы объёмных зон для приведения дистанции к поверхности кожи
         private const float PelvisSideOffset = 0.08f;  // 8 см влево/вправо от центра таза
         private const float PelvisBackOffset = 0.07f;  // 7 см назад в область ягодиц
@@ -266,80 +262,63 @@ namespace FurnitureAnimations
             return thighStart + ab * t;
         }
         private static void EvaluateConcreteTarget(
-        CharacterCustomization src, string logicalSourceZone, string uniqueSourceId, Vector3 srcPos,
-        CharacterCustomization tgt, CharacterRigCache tgtRig,
-        string logicalTargetZone, string uniqueTargetId, Vector3? tgtPos,
-        float dt)
+            CharacterCustomization src, string logicalSourceZone, string uniqueSourceId, Vector3 srcPos,
+            CharacterCustomization tgt, CharacterRigCache tgtRig,
+            string logicalTargetZone, string uniqueTargetId, Vector3? tgtPos,
+            float dt)
         {
             if (!tgtPos.HasValue) return;
             Vector3 relVec = srcPos - tgtPos.Value;
+
             // Для груди отсекаем ложные срабатывания со стороны спины
             if (logicalTargetZone == "Pectorals")
             {
                 Vector3 chestForward = tgtRig.Pelvis != null ? tgtRig.Pelvis.forward : Vector3.forward;
                 if (Vector3.Dot(relVec, chestForward) < -0.03f) return;
             }
+
             string key = $"{src.GetInstanceID()}{uniqueSourceId}{tgt.GetInstanceID()}_{uniqueTargetId}";
             Vector3 prevRel = _prevRelVectors.TryGetValue(key, out Vector3 v) ? v : relVec;
             _prevRelVectors[key] = relVec;
+
             float surfaceRadius = GetZoneSurfaceRadius(logicalTargetZone);
             float dist = Mathf.Max(0f, relVec.magnitude - surfaceRadius);
             float prevDist = Mathf.Max(0f, prevRel.magnitude - surfaceRadius);
-
-            /* // Внутри EvaluateConcreteTarget (после расчёта dist и prevDist): /*
-            Vector3 prevSrc = srcPos;
-            Vector3 prevTgt = tgtPos.Value;
-            if (_prevWorldPoints.TryGetValue(key, out var prevPts))
-            {
-                prevSrc = prevPts.src;
-                prevTgt = prevPts.tgt;
-            }
-            _prevWorldPoints[key] = (srcPos, tgtPos.Value);
-
-            float srcDelta = Vector3.Distance(srcPos, prevSrc);
-            float tgtDelta = Vector3.Distance(tgtPos.Value, prevTgt);
-            float closingSpeed = (prevDist - dist) / dt;
-
-            if (closingSpeed >= MinImpactSpeed || srcDelta > 0.12f || tgtDelta > 0.12f)
-            {
-                Plugin.Log?.LogInfo(
-                    $"[ImpactDiag] frame={Time.frameCount} | {src.characterName}.{uniqueSourceId} -> {tgt.characterName}.{uniqueTargetId} | " +
-                    $"dist={dist:F3} (prev={prevDist:F3}) | closing={closingSpeed:F2}m/s | " +
-                    $"srcDelta={srcDelta:F3}m {srcPos} | tgtDelta={tgtDelta:F3}m {tgtPos.Value}"
-                );
-            }
-            */// конец диагностики 
 
             if (dist <= MaxScanDistance || prevDist <= MaxScanDistance)
             {
                 float relativeSpeed = Vector3.Distance(relVec, prevRel) / dt;
                 LoveKinematicBridge.RaiseSample(src, uniqueSourceId, tgt, uniqueTargetId, dist, relativeSpeed);
             }
+
             // Проверка болевого импульса (шлепок или пощёчина)
             if (logicalSourceZone == "Hands" &&
-            (logicalTargetZone == "Pectorals" || logicalTargetZone == "Thighs" || logicalTargetZone == "Pelvis" || logicalTargetZone == "Mouth"))
+                (logicalTargetZone == "Pectorals" || logicalTargetZone == "Thighs" || logicalTargetZone == "Pelvis" || logicalTargetZone == "Mouth"))
             {
                 float contactRadius = GetPainContactRadius(logicalTargetZone);
                 float closingSpeed = (prevDist - dist) / dt;
                 if (dist <= contactRadius && closingSpeed >= MinImpactSpeed && closingSpeed <= 8.0f)
                 {
-                    Plugin.Log?.LogInfo(
-                        $"[ImpactDiag] frame={Time.frameCount} | " +
-                        $"src={src.characterName}({src.GetInstanceID()}).{uniqueSourceId} -> " +
-                        $"tgt={tgt.characterName}({tgt.GetInstanceID()}).{uniqueTargetId} | " +
-                        $"dist={dist:F3} prevDist={prevDist:F3} closing={closingSpeed:F2}m/s | " +
-                        $"srcPelvis={tgtRig?.Pelvis?.position}"
-                    );
-
                     if (!_impactCooldowns.TryGetValue(key, out float nextAllowed) || Time.time >= nextAllowed)
                     {
                         _impactCooldowns[key] = Time.time + ImpactCooldown;
                         float intensity = Mathf.InverseLerp(MinImpactSpeed, MaxImpactSpeed, closingSpeed);
+
+                        if (Plugin.EnableDebugRadar != null && Plugin.EnableDebugRadar.Value)
+                        {
+                            Plugin.Log?.LogInfo(
+                                $"[ImpactDiag] frame={Time.frameCount} | " +
+                                $"{src.characterName}.{uniqueSourceId} -> {tgt.characterName}.{uniqueTargetId} | " +
+                                $"dist={dist:F3} prevDist={prevDist:F3} closing={closingSpeed:F2}m/s intensity={intensity:F2}"
+                            );
+                        }
+
                         LoveKinematicBridge.RaiseImpact(src, uniqueSourceId, tgt, logicalTargetZone, intensity);
                     }
                 }
             }
         }
+
         private static float GetPainContactRadius(string zone)
         {
             switch (zone)

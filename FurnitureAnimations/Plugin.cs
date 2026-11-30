@@ -34,8 +34,6 @@ namespace FurnitureAnimationsMod
 
             EditorUiManager.Initialize();
 
-            this.gameObject.AddComponent<PelvisConflictTracer>();
-
             try
             {
                 // Запускаем наш менеджер конфигураций
@@ -80,6 +78,10 @@ namespace FurnitureAnimationsMod
             SlotsPanelOffsetX = Config.Bind("MultiSeatUI", "SlotsPanelOffsetX", 650f, "Horizontal offset from screen center for companion portrait slots in UIPose");
             SlotsPanelOffsetY = Config.Bind("MultiSeatUI", "SlotsPanelOffsetY", 100f, "Vertical offset from screen center for companion portrait slots in UIPose");
 
+            if (EnableDebugRadar.Value)
+            {
+                this.gameObject.AddComponent<PelvisConflictTracer>();
+            }
         }
 
         private void OnDestroy()
