@@ -112,6 +112,7 @@
     <Compile Include="FurnitureSdkButtonController.cs" />
     <Compile Include="LoveSceneDiagnostics.cs" />
     <Compile Include="LoveSensorCatalog.cs" />
+    <Compile Include="LoveSensorGeometry.cs" />
     <Compile Include="Models.cs" />
     <Compile Include="Plugin.cs" />
     <Compile Include="PoseAnimationData.cs" />

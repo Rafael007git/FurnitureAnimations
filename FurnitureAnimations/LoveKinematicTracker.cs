@@ -52,7 +52,7 @@ namespace FurnitureAnimations
 
     public static class LoveKinematicTracker
     {
-        private class CharacterRigCache
+        internal class CharacterRigCache
         {
             public Transform TongueTip; // tongue03
             public Transform LeftHand, RightHand;
@@ -62,27 +62,27 @@ namespace FurnitureAnimations
             public Transform LeftThighBend, LeftShin, RightThighBend, RightShin;
         }
 
-        private static readonly Dictionary<CharacterCustomization, CharacterRigCache> _rigCache =
+        internal static readonly Dictionary<CharacterCustomization, CharacterRigCache> _rigCache =
             new Dictionary<CharacterCustomization, CharacterRigCache>();
 
         private static readonly Dictionary<string, Vector3> _prevRelVectors =
             new Dictionary<string, Vector3>();
 
-        private static readonly List<CharacterCustomization> _freePoseBuffer =
+        internal static readonly List<CharacterCustomization> _freePoseBuffer =
             new List<CharacterCustomization>();
 
         // Смещения и радиусы объёмных зон для приведения дистанции к поверхности кожи
-        private const float PelvisSideOffset = 0.08f;  // 8 см влево/вправо от центра таза
-        private const float PelvisBackOffset = 0.07f;  // 7 см назад в область ягодиц
-        private const float PelvisDownOffset = 0.03f;  // 3 см вниз от кости pelvis
-        private const float PelvisSurfaceRadius = 0.095f; // Радиус полусферы (~19 см диаметр)
-        private const float ThighSurfaceRadius = 0.08f;  // Средний радиус мягких тканей бедра
+        internal const float PelvisSideOffset = 0.08f;  // 8 см влево/вправо от центра таза
+        internal const float PelvisBackOffset = 0.07f;  // 7 см назад в область ягодиц
+        internal const float PelvisDownOffset = 0.03f;  // 3 см вниз от кости pelvis
+        internal const float PelvisSurfaceRadius = 0.095f; // Радиус полусферы (~19 см диаметр)
+        internal const float ThighSurfaceRadius = 0.08f;  // Средний радиус мягких тканей бедра
+        internal const float MaxScanDistance = 0.45f;
 
         private static float _nextFurnitureSampleTime;
         private static float _nextFreePoseSampleTime;
         private const float SampleInterval = 0.05f; // 20 Гц
-        private const float MaxScanDistance = 0.45f;
-
+        
         private static readonly Dictionary<string, float> _impactCooldowns = new Dictionary<string, float>();
         private const float MinImpactSpeed = 0.65f;
         private const float MaxImpactSpeed = 2.40f;
@@ -319,7 +319,7 @@ namespace FurnitureAnimations
             }
         }
 
-        private static float GetPainContactRadius(string zone)
+        internal static float GetPainContactRadius(string zone)
         {
             switch (zone)
             {
@@ -330,7 +330,7 @@ namespace FurnitureAnimations
                 default: return 0.12f;
             }
         }
-        private static float GetZoneSurfaceRadius(string zone)
+        internal static float GetZoneSurfaceRadius(string zone)
         {
             switch (zone)
             {
@@ -339,7 +339,7 @@ namespace FurnitureAnimations
                 default: return 0f;
             }
         }
-        private static Vector3? ResolveZonePos(CharacterRigCache r, string zone, Vector3? refPos)
+        internal static Vector3? ResolveZonePos(CharacterRigCache r, string zone, Vector3? refPos)
         {
             switch (zone)
             {
@@ -392,7 +392,7 @@ namespace FurnitureAnimations
             float t = Mathf.Clamp01(Vector3.Dot(p.Value - a.position, ab) / sqrLen);
             return a.position + ab * t;
         }
-        private static CharacterRigCache GetOrBuildRig(CharacterCustomization cc)
+        internal static CharacterRigCache GetOrBuildRig(CharacterCustomization cc)
         {
             if (_rigCache.TryGetValue(cc, out var cached) && cached.Pelvis != null)
                 return cached;
