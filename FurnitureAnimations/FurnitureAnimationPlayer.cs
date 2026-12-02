@@ -51,6 +51,9 @@ namespace FurnitureAnimationsMod
         private bool _wasKinematic;
 
         private readonly Dictionary<string, Transform> _boneCache = new Dictionary<string, Transform>();
+        private readonly List<GameObject> _spawnedProps = new List<GameObject>();
+        private static readonly Dictionary<string, GameObject> _propPrefabCache =
+            new Dictionary<string, GameObject>(StringComparer.OrdinalIgnoreCase);
 
         private float _speedModifier = 1.0f;
         private EaseMode _currentEaseMode = EaseMode.Linear;
@@ -197,6 +200,9 @@ namespace FurnitureAnimationsMod
             AbsoluteSkeletalReset(_animData.boneStartDict);
             // ---------------------------------------------
 
+            // Вызываем оружие в руках
+            SpawnHandProps();
+
             // Мягкая инициализация целочисленных состояний под нулевую базу
             _currentTransitionIndex = 0; // ИСПРАВЛЕНО НА 0
             _gameFrameCounter = 0;
@@ -319,6 +325,8 @@ namespace FurnitureAnimationsMod
             _boneCache.Clear();
             CacheSkeletonRecursive(_character.transform);
             AbsoluteSkeletalReset(_animData.boneStartDict);
+
+            SpawnHandProps();
 
             _currentTransitionIndex = 0;
             _gameFrameCounter = 0;
@@ -705,6 +713,9 @@ namespace FurnitureAnimationsMod
         {
             if (Instance == this) Instance = null;
 
+            // Скрываем вызванное оружие
+            CleanupSpawnedProps();
+
             // Clean up the specific audio manager bound to this character instance
             var boundAudio = gameObject.GetComponent<AnimationAudioManager>();
             if (boundAudio != null)
@@ -875,6 +886,136 @@ namespace FurnitureAnimationsMod
                 _rb.isKinematic = _wasKinematic;
                 _rb = null;
             }
+        }
+
+        private void SpawnHandProps()
+        {
+            CleanupSpawnedProps();
+            if (_character == null || _animData == null) return;
+
+            TrySpawnSingleProp(_animData.rightHandProp, "rh");
+            TrySpawnSingleProp(_animData.leftHandProp, "lh");
+        }
+
+        private void TrySpawnSingleProp(string propSpec, string defaultSocket)
+        {
+            if (string.IsNullOrWhiteSpace(propSpec)) return;
+
+            string socketName = defaultSocket;
+            string prefabName = propSpec.Trim();
+
+            int sep = prefabName.IndexOf(':');
+            if (sep >= 0)
+            {
+                string parsedSocket = prefabName.Substring(0, sep).Trim();
+                string parsedPrefab = prefabName.Substring(sep + 1).Trim();
+                if (!string.IsNullOrEmpty(parsedSocket)) socketName = parsedSocket;
+                prefabName = parsedPrefab;
+            }
+
+            if (string.IsNullOrEmpty(prefabName)) return;
+
+            if (!_boneCache.TryGetValue(socketName, out Transform socketTransform) || socketTransform == null)
+            {
+                socketTransform = FindTransformByNameRecursive(_character.transform, socketName);
+            }
+
+            if (socketTransform == null)
+            {
+                Plugin.Log.LogWarning($"[HandProps] Сокет '{socketName}' не найден на персонаже '{_character.name}'.");
+                return;
+            }
+
+            GameObject prefab = FindPropPrefab(prefabName);
+            if (prefab == null)
+            {
+                Plugin.Log.LogWarning($"[HandProps] Префаб '{prefabName}' не найден в ресурсах игры.");
+                return;
+            }
+
+            GameObject instance = UnityEngine.Object.Instantiate(prefab, socketTransform, false);
+            instance.name = $"{prefabName}_AnimProp";
+            instance.transform.localPosition = Vector3.zero;
+            instance.transform.localRotation = Quaternion.identity;
+            instance.SetActive(true);
+
+            // Отключаем коллайдеры и переводим Rigidbody в кинематику, чтобы предмет не толкал персонажей
+            foreach (var col in instance.GetComponentsInChildren<Collider>(true))
+            {
+                if (col != null) col.enabled = false;
+            }
+            foreach (var rb in instance.GetComponentsInChildren<Rigidbody>(true))
+            {
+                if (rb != null)
+                {
+                    rb.isKinematic = true;
+                    rb.detectCollisions = false;
+                }
+            }
+
+            _spawnedProps.Add(instance);
+            Plugin.Log.LogInfo($"[HandProps] Заспавнен '{prefabName}' в сокет '{socketName}' для '{_character.name}'.");
+        }
+
+        private void CleanupSpawnedProps()
+        {
+            for (int i = 0; i < _spawnedProps.Count; i++)
+            {
+                if (_spawnedProps[i] != null)
+                {
+                    UnityEngine.Object.Destroy(_spawnedProps[i]);
+                }
+            }
+            _spawnedProps.Clear();
+        }
+
+        private static GameObject FindPropPrefab(string prefabName)
+        {
+            if (_propPrefabCache.TryGetValue(prefabName, out GameObject cached) && cached != null)
+                return cached;
+
+            GameObject[] allObjects = Resources.FindObjectsOfTypeAll<GameObject>();
+            GameObject fallbackMatch = null;
+
+            for (int i = 0; i < allObjects.Length; i++)
+            {
+                GameObject go = allObjects[i];
+                if (go == null) continue;
+
+                string cleanName = go.name.Replace("(Clone)", "").Trim();
+                if (!string.Equals(cleanName, prefabName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!go.scene.IsValid())
+                {
+                    _propPrefabCache[prefabName] = go;
+                    return go;
+                }
+                if (fallbackMatch == null)
+                {
+                    fallbackMatch = go;
+                }
+            }
+
+            if (fallbackMatch != null)
+            {
+                _propPrefabCache[prefabName] = fallbackMatch;
+            }
+            return fallbackMatch;
+        }
+
+        private static Transform FindTransformByNameRecursive(Transform parent, string targetName)
+        {
+            if (parent == null) return null;
+            if (string.Equals(parent.name, targetName, StringComparison.OrdinalIgnoreCase))
+                return parent;
+
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform found = FindTransformByNameRecursive(parent.GetChild(i), targetName);
+                if (found != null) return found;
+            }
+            return null;
         }
 
     }
