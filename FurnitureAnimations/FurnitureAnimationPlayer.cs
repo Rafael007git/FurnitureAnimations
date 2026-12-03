@@ -901,8 +901,22 @@ namespace FurnitureAnimationsMod
         {
             if (string.IsNullOrWhiteSpace(propSpec)) return;
 
+            string raw = propSpec.Trim();
+            Vector3 localPos = Vector3.zero;
+            Vector3 localRot = Vector3.zero;
+            Vector3 localScale = Vector3.one;
+
+            // Отделяем трансформ после '|', если он записан при Scan
+            int pipeIdx = raw.IndexOf('|');
+            if (pipeIdx >= 0)
+            {
+                string transformPart = raw.Substring(pipeIdx + 1);
+                raw = raw.Substring(0, pipeIdx).Trim();
+                ParsePropTransform(transformPart, ref localPos, ref localRot, ref localScale);
+            }
+
             string socketName = defaultSocket;
-            string prefabName = propSpec.Trim();
+            string prefabName = raw;
 
             int sep = prefabName.IndexOf(':');
             if (sep >= 0)
@@ -915,11 +929,7 @@ namespace FurnitureAnimationsMod
 
             if (string.IsNullOrEmpty(prefabName)) return;
 
-            if (!_boneCache.TryGetValue(socketName, out Transform socketTransform) || socketTransform == null)
-            {
-                socketTransform = FindTransformByNameRecursive(_character.transform, socketName);
-            }
-
+            Transform socketTransform = ResolveCharacterSocket(socketName);
             if (socketTransform == null)
             {
                 Plugin.Log.LogWarning($"[HandProps] Сокет '{socketName}' не найден на персонаже '{_character.name}'.");
@@ -935,11 +945,11 @@ namespace FurnitureAnimationsMod
 
             GameObject instance = UnityEngine.Object.Instantiate(prefab, socketTransform, false);
             instance.name = $"{prefabName}_AnimProp";
-            instance.transform.localPosition = Vector3.zero;
-            instance.transform.localRotation = Quaternion.identity;
+            instance.transform.localPosition = localPos;
+            instance.transform.localEulerAngles = localRot;
+            instance.transform.localScale = localScale;
             instance.SetActive(true);
 
-            // Отключаем коллайдеры и переводим Rigidbody в кинематику, чтобы предмет не толкал персонажей
             foreach (var col in instance.GetComponentsInChildren<Collider>(true))
             {
                 if (col != null) col.enabled = false;
@@ -955,6 +965,73 @@ namespace FurnitureAnimationsMod
 
             _spawnedProps.Add(instance);
             Plugin.Log.LogInfo($"[HandProps] Заспавнен '{prefabName}' в сокет '{socketName}' для '{_character.name}'.");
+        }
+
+        private static void ParsePropTransform(string part, ref Vector3 pos, ref Vector3 rot, ref Vector3 scale)
+        {
+            if (string.IsNullOrWhiteSpace(part)) return;
+            string[] chunks = part.Split('|');
+            if (chunks.Length >= 1) pos = ParseVec3(chunks[0], pos);
+            if (chunks.Length >= 2) rot = ParseVec3(chunks[1], rot);
+            if (chunks.Length >= 3) scale = ParseVec3(chunks[2], scale);
+        }
+
+        private static Vector3 ParseVec3(string s, Vector3 fallback)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return fallback;
+            string[] c = s.Split(',');
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            if (c.Length == 3 &&
+                float.TryParse(c[0], System.Globalization.NumberStyles.Float, inv, out float x) &&
+                float.TryParse(c[1], System.Globalization.NumberStyles.Float, inv, out float y) &&
+                float.TryParse(c[2], System.Globalization.NumberStyles.Float, inv, out float z))
+            {
+                return new Vector3(x, y, z);
+            }
+            return fallback;
+        }
+
+        private Transform ResolveCharacterSocket(string socketName)
+        {
+            if (_character == null) return null;
+
+            switch (socketName.ToLowerInvariant())
+            {
+                case "rh":
+                case "rh weapon":
+                    if (_character.rh != null) return _character.rh;
+                    break;
+                case "rh twohand":
+                    if (_character.rhtwohand != null) return _character.rhtwohand;
+                    break;
+                case "rh axe":
+                    if (_character.rhaxe != null) return _character.rhaxe;
+                    break;
+                case "rh spear":
+                    if (_character.rhspear != null) return _character.rhspear;
+                    break;
+                case "rh jav":
+                    if (_character.rhjav != null) return _character.rhjav;
+                    break;
+                case "lh":
+                case "lh weapon":
+                case "lh dagger":
+                    if (_character.lh != null) return _character.lh;
+                    break;
+                case "shield hand loc":
+                case "lh shield":
+                    if (_character.shieldHandLoc != null) return _character.shieldHandLoc;
+                    break;
+                case "bow hand loc":
+                case "lh bow":
+                    if (_character.bowHandLoc != null) return _character.bowHandLoc;
+                    break;
+            }
+
+            if (_boneCache.TryGetValue(socketName, out Transform cached) && cached != null)
+                return cached;
+
+            return FindTransformByNameRecursive(_character.transform, socketName);
         }
 
         private void CleanupSpawnedProps()
