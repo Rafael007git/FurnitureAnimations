@@ -73,11 +73,11 @@ namespace FurnitureAnimations
 
         // Смещения и радиусы объёмных зон для приведения дистанции к поверхности кожи
         internal const float PelvisSideOffset = 0.08f;  // 8 см влево/вправо от центра таза
-        internal const float PelvisBackOffset = 0.07f;  // 7 см назад в область ягодиц
-        internal const float PelvisDownOffset = 0.03f;  // 3 см вниз от кости pelvis
-        internal const float PelvisSurfaceRadius = 0.095f; // Радиус полусферы (~19 см диаметр)
+        internal const float PelvisBackOffset = 0.075f;  // 7 см назад в область ягодиц
+        internal const float PelvisDownOffset = 0.08f;  // 8 см вниз от кости pelvis
+        internal const float PelvisSurfaceRadius = 0.12f; // Радиус полусферы (~19 см диаметр)
         internal const float ThighSurfaceRadius = 0.08f;  // Средний радиус мягких тканей бедра
-        internal const float MaxScanDistance = 0.45f;
+        internal const float MaxScanDistance = 0.25f;
 
         private static float _nextFurnitureSampleTime;
         private static float _nextFreePoseSampleTime;
@@ -323,11 +323,11 @@ namespace FurnitureAnimations
         {
             switch (zone)
             {
-                case "Pectorals": return 0.25f;
-                case "Thighs": return 0.13f;
-                case "Pelvis": return 0.18f;
-                case "Mouth": return 0.14f;
-                default: return 0.12f;
+                case "Pectorals": return 0.10f;
+                case "Thighs": return 0.10f;
+                case "Pelvis": return 0.10f;
+                case "Mouth": return 0.10f;
+                default: return 0.10f;
             }
         }
         internal static float GetZoneSurfaceRadius(string zone)

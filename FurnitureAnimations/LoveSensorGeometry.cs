@@ -27,43 +27,33 @@ namespace FurnitureAnimations
             public Vector3 End;
         }
 
+        private struct ScreenSeg
+        {
+            public Vector2 A;
+            public Vector2 B;
+            public Color Color;
+        }
+
         private Material _lineMaterial;
+        private bool _shaderChecked;
+        private Camera _cachedCam;
+
         private readonly List<GizmoSphere> _spheres = new List<GizmoSphere>(64);
         private readonly List<GizmoCapsule> _capsules = new List<GizmoCapsule>(16);
         private readonly List<GizmoLine> _lines = new List<GizmoLine>(32);
+        private readonly List<ScreenSeg> _screenSegs = new List<ScreenSeg>(2048);
         private readonly HashSet<CharacterCustomization> _activeActors = new HashSet<CharacterCustomization>();
 
         private static readonly Color GreenColor = new Color(0.15f, 0.95f, 0.30f, 0.90f);
         private static readonly Color YellowColor = new Color(1.00f, 0.88f, 0.15f, 0.85f);
 
-        private void OnEnable()
-        {
-            Camera.onPostRender += DrawForCamera;
-        }
-
-        private void OnDisable()
-        {
-            Camera.onPostRender -= DrawForCamera;
-        }
-
-        private static bool _loggedOnce;
-
         private void EnsureMaterial()
         {
-            if (_lineMaterial != null) return;
-            Shader shader = Shader.Find("Hidden/Internal-Colored");
-            if (shader == null) shader = Shader.Find("Sprites/Default");
-            if (shader == null) shader = Shader.Find("Unlit/Color");
+            if (_shaderChecked) return;
+            _shaderChecked = true;
 
-            if (shader == null)
-            {
-                if (!_loggedOnce)
-                {
-                    _loggedOnce = true;
-                    Plugin.Log?.LogWarning("[LoveSensorGeometry] Не найден подходящий шейдер для отрисовки линий!");
-                }
-                return;
-            }
+            Shader shader = Shader.Find("Hidden/Internal-Colored");
+            if (shader == null) return;
 
             _lineMaterial = new Material(shader)
             {
@@ -76,55 +66,28 @@ namespace FurnitureAnimations
             _lineMaterial.SetInt("_ZTest", 8);     // Always
         }
 
-        private void DrawForCamera(Camera cam)
+        private Camera ResolveActiveCamera()
         {
-            if (Plugin.EnableDebugRadar == null || !Plugin.EnableDebugRadar.Value) return;
-            // Пропускаем ортографические UI-камеры, рисуем для всех перспективных 3D-камер (включая камеры мебели и FreePose)
-            if (cam == null || cam.orthographic || cam.clearFlags == CameraClearFlags.Nothing) return;
+            if (_cachedCam != null && _cachedCam.isActiveAndEnabled && !_cachedCam.orthographic)
+                return _cachedCam;
 
-            CollectGeometry();
-            if (!_loggedOnce)
+            if (Camera.main != null && Camera.main.isActiveAndEnabled && !Camera.main.orthographic)
             {
-                _loggedOnce = true;
-                Plugin.Log?.LogInfo($"[LoveSensorGeometry] Active draw: cam={cam.name} (tag={cam.tag}), actors={_activeActors.Count}, spheres={_spheres.Count}, capsules={_capsules.Count}");
+                _cachedCam = Camera.main;
+                return _cachedCam;
             }
 
-            if (_spheres.Count == 0 && _capsules.Count == 0 && _lines.Count == 0) return;
-
-            EnsureMaterial();
-            if (_lineMaterial == null) return;
-            _lineMaterial.SetPass(0);
-
-            GL.PushMatrix();
-            GL.LoadProjectionMatrix(cam.projectionMatrix);
-            GL.modelview = cam.worldToCameraMatrix;
-            GL.Begin(GL.LINES);
-
-            for (int i = 0; i < _spheres.Count; i++)
+            foreach (var cam in Camera.allCameras)
             {
-                var s = _spheres[i];
-                GL.Color(s.IsYellow ? YellowColor : GreenColor);
-                DrawWireSphere(s.Center, s.Radius, 24);
+                if (cam != null && cam.isActiveAndEnabled && !cam.orthographic && cam.clearFlags != CameraClearFlags.Nothing)
+                {
+                    _cachedCam = cam;
+                    return _cachedCam;
+                }
             }
 
-            for (int i = 0; i < _capsules.Count; i++)
-            {
-                var c = _capsules[i];
-                GL.Color(c.IsYellow ? YellowColor : GreenColor);
-                DrawWireCapsule(c.Start, c.End, c.Radius, 24);
-            }
-
-            GL.Color(YellowColor);
-            for (int i = 0; i < _lines.Count; i++)
-            {
-                GL.Vertex(_lines[i].Start);
-                GL.Vertex(_lines[i].End);
-            }
-
-            GL.End();
-            GL.PopMatrix();
+            return null;
         }
-
 
         private void CollectGeometry()
         {
@@ -185,7 +148,7 @@ namespace FurnitureAnimations
                     Vector3 fwd = r.Pelvis != null ? r.Pelvis.forward : Vector3.forward;
                     Vector3 up = r.Pelvis != null ? r.Pelvis.up : Vector3.up;
                     Vector3 offset = fwd * 0.07f - up * 0.02f;
-                    float surfR = LoveKinematicTracker.GetZoneSurfaceRadius("Pectorals");
+                    float surfR = Mathf.Max(0.045f, LoveKinematicTracker.GetZoneSurfaceRadius("Pectorals"));
                     float painR = surfR + LoveKinematicTracker.GetPainContactRadius("Pectorals");
 
                     if (r.LeftPectoral != null)
@@ -204,7 +167,7 @@ namespace FurnitureAnimations
 
                 if (r.TongueTip != null)
                 {
-                    float surfR = LoveKinematicTracker.GetZoneSurfaceRadius("Mouth");
+                    float surfR = Mathf.Max(0.025f, LoveKinematicTracker.GetZoneSurfaceRadius("Mouth"));
                     float painR = surfR + LoveKinematicTracker.GetPainContactRadius("Mouth");
                     _spheres.Add(new GizmoSphere { Center = r.TongueTip.position, Radius = surfR, IsYellow = false });
                     _spheres.Add(new GizmoSphere { Center = r.TongueTip.position, Radius = painR, IsYellow = true });
@@ -257,7 +220,6 @@ namespace FurnitureAnimations
                 }
             }
         }
-
         private void AddThighGizmos(Transform thighBend, Transform shin)
         {
             if (thighBend == null || shin == null) return;
@@ -265,7 +227,6 @@ namespace FurnitureAnimations
             Vector3 end = shin.position;
             float surfR = LoveKinematicTracker.ThighSurfaceRadius;
             float painR = surfR + LoveKinematicTracker.GetPainContactRadius("Thighs");
-
             _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = surfR, IsYellow = false });
             _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = painR, IsYellow = true });
         }
@@ -278,33 +239,105 @@ namespace FurnitureAnimations
             if (dist <= LoveKinematicTracker.MaxScanDistance)
                 _lines.Add(new GizmoLine { Start = limb.position, End = tgtPos.Value });
         }
-        private static void DrawWireSphere(Vector3 center, float radius, int segments)
+        private void OnGUI()
         {
-            DrawCircle(center, Vector3.right, Vector3.up, radius, segments);
-            DrawCircle(center, Vector3.right, Vector3.forward, radius, segments);
-            DrawCircle(center, Vector3.up, Vector3.forward, radius, segments);
+            if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            if (Plugin.EnableDebugRadar == null || !Plugin.EnableDebugRadar.Value) return;
+            Camera cam = ResolveActiveCamera();
+            if (cam == null) return;
+            CollectGeometry();
+            if (_spheres.Count == 0 && _capsules.Count == 0 && _lines.Count == 0) return;
+            _screenSegs.Clear();
+            for (int i = 0; i < _spheres.Count; i++)
+            {
+                var s = _spheres[i];
+                ProjectWireSphere(cam, s.Center, s.Radius, 24, s.IsYellow ? YellowColor : GreenColor);
+            }
+            for (int i = 0; i < _capsules.Count; i++)
+            {
+                var c = _capsules[i];
+                ProjectWireCapsule(cam, c.Start, c.End, c.Radius, 24, c.IsYellow ? YellowColor : GreenColor);
+            }
+            for (int i = 0; i < _lines.Count; i++)
+            {
+                ProjectLine3(cam, _lines[i].Start, _lines[i].End, YellowColor);
+            }
+            FlushScreenSegments();
         }
-        private static void DrawWireCapsule(Vector3 a, Vector3 b, float radius, int segments)
+        private void ProjectLine3(Camera cam, Vector3 a, Vector3 b, Color color)
+        {
+            Vector3 sa = cam.WorldToScreenPoint(a);
+            Vector3 sb = cam.WorldToScreenPoint(b);
+            if (sa.z <= 0.05f || sb.z <= 0.05f) return;
+            Vector2 p1 = new Vector2(sa.x, Screen.height - sa.y);
+            Vector2 p2 = new Vector2(sb.x, Screen.height - sb.y);
+            if ((p2 - p1).sqrMagnitude < 0.25f) return;
+            _screenSegs.Add(new ScreenSeg { A = p1, B = p2, Color = color });
+        }
+        private void ProjectWireSphere(Camera cam, Vector3 center, float radius, int segments, Color color)
+        {
+            Vector3 toCenter = center - cam.transform.position;
+            float dist = toCenter.magnitude;
+            if (dist <= radius + 0.01f) return;
+
+            // Точный радиус видимого горизонта сферы в перспективе
+            Vector3 normal = toCenter / dist;
+            float sinAlpha = radius / dist;
+            float cosAlpha = Mathf.Sqrt(Mathf.Max(0.0001f, 1f - sinAlpha * sinAlpha));
+            Vector3 horizonCenter = center - normal * (radius * sinAlpha);
+            float horizonRadius = radius * cosAlpha;
+
+            Vector3 refUp = Mathf.Abs(Vector3.Dot(normal, Vector3.up)) > 0.9f ? Vector3.right : Vector3.up;
+            Vector3 ortho1 = Vector3.Cross(normal, refUp).normalized;
+            Vector3 ortho2 = Vector3.Cross(normal, ortho1).normalized;
+
+            ProjectCircle(cam, horizonCenter, ortho1, ortho2, horizonRadius, segments, color);
+        }
+
+        private void ProjectWireCapsule(Camera cam, Vector3 a, Vector3 b, float radius, int segments, Color color)
         {
             Vector3 axis = b - a;
             if (axis.sqrMagnitude < 1e-6f)
             {
-                DrawWireSphere(a, radius, segments);
+                ProjectWireSphere(cam, a, radius, segments, color);
                 return;
             }
             axis.Normalize();
-            Vector3 ortho1 = Vector3.Cross(axis, Mathf.Abs(Vector3.Dot(axis, Vector3.up)) > 0.9f ? Vector3.right : Vector3.up).normalized;
-            Vector3 ortho2 = Vector3.Cross(axis, ortho1).normalized;
-            DrawCircle(a, ortho1, ortho2, radius, segments);
-            DrawCircle(b, ortho1, ortho2, radius, segments);
-            DrawCircle(a, ortho1, axis, radius, segments);
-            DrawCircle(b, ortho2, axis, radius, segments);
-            GL.Vertex(a + ortho1 * radius); GL.Vertex(b + ortho1 * radius);
-            GL.Vertex(a - ortho1 * radius); GL.Vertex(b - ortho1 * radius);
-            GL.Vertex(a + ortho2 * radius); GL.Vertex(b + ortho2 * radius);
-            GL.Vertex(a - ortho2 * radius); GL.Vertex(b - ortho2 * radius);
+
+            Vector3 mid = (a + b) * 0.5f;
+            Vector3 viewDir = (mid - cam.transform.position).normalized;
+            Vector3 side = Vector3.Cross(axis, viewDir);
+            if (side.sqrMagnitude < 1e-6f)
+            {
+                ProjectWireSphere(cam, a, radius, segments, color);
+                return;
+            }
+            side.Normalize();
+
+            // Две наружные образующие линии по краям капсулы относительно камеры
+            ProjectLine3(cam, a + side * radius, b + side * radius, color);
+            ProjectLine3(cam, a - side * radius, b - side * radius, color);
+
+            // Две полуокружности на торцах капсулы (от -side до +side через -axis и +axis)
+            int halfSegs = Mathf.Max(8, segments / 2);
+            ProjectHalfCircle(cam, a, side, -axis, radius, halfSegs, color);
+            ProjectHalfCircle(cam, b, side, axis, radius, halfSegs, color);
         }
-        private static void DrawCircle(Vector3 center, Vector3 axis1, Vector3 axis2, float radius, int segments)
+
+        private void ProjectHalfCircle(Camera cam, Vector3 center, Vector3 startAxis, Vector3 apexAxis, float radius, int segments, Color color)
+        {
+            float step = Mathf.PI / segments;
+            Vector3 prev = center + startAxis * radius;
+            for (int i = 1; i <= segments; i++)
+            {
+                float angle = step * i;
+                Vector3 next = center + (startAxis * Mathf.Cos(angle) + apexAxis * Mathf.Sin(angle)) * radius;
+                ProjectLine3(cam, prev, next, color);
+                prev = next;
+            }
+        }
+
+        private void ProjectCircle(Camera cam, Vector3 center, Vector3 axis1, Vector3 axis2, float radius, int segments, Color color)
         {
             float step = Mathf.PI * 2f / segments;
             Vector3 prev = center + axis1 * radius;
@@ -312,10 +345,54 @@ namespace FurnitureAnimations
             {
                 float angle = step * i;
                 Vector3 next = center + (axis1 * Mathf.Cos(angle) + axis2 * Mathf.Sin(angle)) * radius;
-                GL.Vertex(prev);
-                GL.Vertex(next);
+                ProjectLine3(cam, prev, next, color);
                 prev = next;
             }
+        }
+        private void FlushScreenSegments()
+        {
+            if (_screenSegs.Count == 0) return;
+            EnsureMaterial();
+            if (_lineMaterial != null)
+            {
+                GL.PushMatrix();
+                GL.LoadPixelMatrix(0f, Screen.width, Screen.height, 0f);
+                _lineMaterial.SetPass(0);
+                GL.Begin(GL.QUADS);
+                for (int i = 0; i < _screenSegs.Count; i++)
+                {
+                    var seg = _screenSegs[i];
+                    Vector2 dir = seg.B - seg.A;
+                    float len = dir.magnitude;
+                    if (len < 0.5f) continue;
+                    // Перпендикуляр толщиной 2 пикселя (по 1 px в каждую сторону)
+                    Vector2 normal = new Vector2(-dir.y / len, dir.x / len);
+                    GL.Color(seg.Color);
+                    GL.Vertex(seg.A - normal);
+                    GL.Vertex(seg.A + normal);
+                    GL.Vertex(seg.B + normal);
+                    GL.Vertex(seg.B - normal);
+                }
+                GL.End();
+                GL.PopMatrix();
+                return;
+            }
+            // Резервный вариант через GUI.DrawTexture, если шейдер недоступен
+            Color saved = GUI.color;
+            Matrix4x4 matrix = GUI.matrix;
+            for (int i = 0; i < _screenSegs.Count; i++)
+            {
+                var seg = _screenSegs[i];
+                Vector2 dir = seg.B - seg.A;
+                float len = dir.magnitude;
+                if (len < 0.5f) continue;
+                float angle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+                GUI.color = seg.Color;
+                GUIUtility.RotateAroundPivot(angle, seg.A);
+                GUI.DrawTexture(new Rect(seg.A.x, seg.A.y - 1f, len, 2f), Texture2D.whiteTexture);
+                GUI.matrix = matrix;
+            }
+            GUI.color = saved;
         }
     }
 }
