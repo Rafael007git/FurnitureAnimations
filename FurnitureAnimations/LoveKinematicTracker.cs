@@ -72,12 +72,14 @@ namespace FurnitureAnimations
             new List<CharacterCustomization>();
 
         // Смещения и радиусы объёмных зон для приведения дистанции к поверхности кожи
-        internal const float PelvisSideOffset = 0.08f;  // 8 см влево/вправо от центра таза
-        internal const float PelvisBackOffset = 0.075f;  // 7 см назад в область ягодиц
-        internal const float PelvisDownOffset = 0.08f;  // 8 см вниз от кости pelvis
-        internal const float PelvisSurfaceRadius = 0.12f; // Радиус полусферы (~19 см диаметр)
-        internal const float ThighSurfaceRadius = 0.08f;  // Средний радиус мягких тканей бедра
-        internal const float MaxScanDistance = 0.25f;
+        internal const float PelvisSideOffset = 0.05f;  // 8 см влево/вправо от центра таза
+        internal const float PelvisBackOffset = 0.06f;  // 7 см назад в область ягодиц
+        internal const float PelvisDownOffset = 0.13f;  // 8 см вниз от кости pelvis
+        internal const float PelvisSurfaceRadius = 0.10f; // Радиус полусферы (~19 см диаметр)
+        internal const float ThighSurfaceRadius = 0.07f;  // Средний радиус мягких тканей бедра
+        internal const float PectoralForwardOffset = 0.15f;
+        internal const float PectoralSurfaceRadius = 0.05f;
+        internal const float MaxScanDistance = 0.30f;
 
         private static float _nextFurnitureSampleTime;
         private static float _nextFreePoseSampleTime;
@@ -273,8 +275,9 @@ namespace FurnitureAnimations
             // Для груди отсекаем ложные срабатывания со стороны спины
             if (logicalTargetZone == "Pectorals")
             {
-                Vector3 chestForward = tgtRig.Pelvis != null ? tgtRig.Pelvis.forward : Vector3.forward;
-                if (Vector3.Dot(relVec, chestForward) < -0.03f) return;
+                Transform pec = tgtRig.LeftPectoral != null ? tgtRig.LeftPectoral : tgtRig.RightPectoral;
+                Vector3 chestForward = pec != null ? pec.forward : Vector3.forward;
+                if (Vector3.Dot(relVec, chestForward) < -0.02f) return;
             }
 
             string key = $"{src.GetInstanceID()}{uniqueSourceId}{tgt.GetInstanceID()}_{uniqueTargetId}";
@@ -336,6 +339,7 @@ namespace FurnitureAnimations
             {
                 case "Pelvis": return PelvisSurfaceRadius;
                 case "Thighs": return ThighSurfaceRadius;
+                case "Pectorals": return PectoralSurfaceRadius;
                 default: return 0f;
             }
         }
@@ -356,13 +360,18 @@ namespace FurnitureAnimations
                     r.RightFoot != null ? (Vector3?)r.RightFoot.position : null,
                     refPos);
                 case "Pectorals":
-                    Vector3 fwd = r.Pelvis != null ? r.Pelvis.forward : Vector3.forward;
-                    Vector3 up = r.Pelvis != null ? r.Pelvis.up : Vector3.up;
-                    Vector3 breastOffset = fwd * 0.07f - up * 0.02f;
-                    return PickNearest(
-                    r.LeftPectoral != null ? (Vector3?)(r.LeftPectoral.position + breastOffset) : null,
-                    r.RightPectoral != null ? (Vector3?)(r.RightPectoral.position + breastOffset) : null,
-                    refPos);
+                    if (r.LeftPectoral != null && r.RightPectoral != null)
+                    {
+                        Vector3 lPos = r.LeftPectoral.position + r.LeftPectoral.forward * PectoralForwardOffset;
+                        Vector3 rPos = r.RightPectoral.position + r.RightPectoral.forward * PectoralForwardOffset;
+                        if (!refPos.HasValue) return (lPos + rPos) * 0.5f;
+                        return Vector3.Distance(refPos.Value, lPos) < Vector3.Distance(refPos.Value, rPos) ? lPos : rPos;
+                    }
+                    if (r.LeftPectoral != null)
+                        return r.LeftPectoral.position + r.LeftPectoral.forward * PectoralForwardOffset;
+                    if (r.RightPectoral != null)
+                        return r.RightPectoral.position + r.RightPectoral.forward * PectoralForwardOffset;
+                    return null;
                 case "Thighs":
                     return GetNearestThighPoint(r, refPos);
                 case "Vagina":

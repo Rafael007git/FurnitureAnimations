@@ -6,11 +6,15 @@ namespace FurnitureAnimations
 {
     public class LoveSensorGeometry : MonoBehaviour
     {
+        private enum GizmoColor { Green, Yellow, Blue }
+
         private struct GizmoSphere
         {
             public Vector3 Center;
             public float Radius;
-            public bool IsYellow;
+            public GizmoColor Color;
+            public bool IsHemisphere;
+            public Vector3 FrontDir;
         }
 
         private struct GizmoCapsule
@@ -18,7 +22,7 @@ namespace FurnitureAnimations
             public Vector3 Start;
             public Vector3 End;
             public float Radius;
-            public bool IsYellow;
+            public GizmoColor Color;
         }
 
         private struct GizmoLine
@@ -46,6 +50,17 @@ namespace FurnitureAnimations
 
         private static readonly Color GreenColor = new Color(0.15f, 0.95f, 0.30f, 0.90f);
         private static readonly Color YellowColor = new Color(1.00f, 0.88f, 0.15f, 0.85f);
+        private static readonly Color BlueColor = new Color(0.25f, 0.65f, 1.00f, 0.28f);
+
+        private static Color ResolveColor(GizmoColor c)
+        {
+            switch (c)
+            {
+                case GizmoColor.Yellow: return YellowColor;
+                case GizmoColor.Blue: return BlueColor;
+                default: return GreenColor;
+            }
+        }
 
         private void EnsureMaterial()
         {
@@ -121,7 +136,7 @@ namespace FurnitureAnimations
                 var r = LoveKinematicTracker.GetOrBuildRig(cc);
                 if (r == null) continue;
 
-                // --- ЗЕЛЁНЫЕ ЗОНЫ ПРИЁМА + ЖЁЛТЫЕ КОНТУРЫ КОНТАКТА ---
+                // --- ЗЕЛЁНЫЕ ЗОНЫ ПРИЁМА + ЖЁЛТЫЕ КОНТУРЫ УДАРА + СИНИЕ ГРАНИЦЫ ЧУВСТВИТЕЛЬНОСТИ ---
                 if (r.Pelvis != null)
                 {
                     Vector3 fwd = r.Pelvis.forward;
@@ -133,11 +148,14 @@ namespace FurnitureAnimations
 
                     float surfR = LoveKinematicTracker.PelvisSurfaceRadius;
                     float painR = surfR + LoveKinematicTracker.GetPainContactRadius("Pelvis");
+                    float scanR = surfR + LoveKinematicTracker.MaxScanDistance;
 
-                    _spheres.Add(new GizmoSphere { Center = lPelvis, Radius = surfR, IsYellow = false });
-                    _spheres.Add(new GizmoSphere { Center = rPelvis, Radius = surfR, IsYellow = false });
-                    _spheres.Add(new GizmoSphere { Center = lPelvis, Radius = painR, IsYellow = true });
-                    _spheres.Add(new GizmoSphere { Center = rPelvis, Radius = painR, IsYellow = true });
+                    _spheres.Add(new GizmoSphere { Center = lPelvis, Radius = surfR, Color = GizmoColor.Green });
+                    _spheres.Add(new GizmoSphere { Center = rPelvis, Radius = surfR, Color = GizmoColor.Green });
+                    _spheres.Add(new GizmoSphere { Center = lPelvis, Radius = painR, Color = GizmoColor.Yellow });
+                    _spheres.Add(new GizmoSphere { Center = rPelvis, Radius = painR, Color = GizmoColor.Yellow });
+                    _spheres.Add(new GizmoSphere { Center = lPelvis, Radius = scanR, Color = GizmoColor.Blue });
+                    _spheres.Add(new GizmoSphere { Center = rPelvis, Radius = scanR, Color = GizmoColor.Blue });
                 }
 
                 AddThighGizmos(r.LeftThighBend, r.LeftShin);
@@ -145,23 +163,25 @@ namespace FurnitureAnimations
 
                 if (r.LeftPectoral != null || r.RightPectoral != null)
                 {
-                    Vector3 fwd = r.Pelvis != null ? r.Pelvis.forward : Vector3.forward;
-                    Vector3 up = r.Pelvis != null ? r.Pelvis.up : Vector3.up;
-                    Vector3 offset = fwd * 0.07f - up * 0.02f;
-                    float surfR = Mathf.Max(0.045f, LoveKinematicTracker.GetZoneSurfaceRadius("Pectorals"));
-                    float painR = surfR + LoveKinematicTracker.GetPainContactRadius("Pectorals");
+                    float pecSurfR = LoveKinematicTracker.PectoralSurfaceRadius;
+                    float pecPainR = pecSurfR + LoveKinematicTracker.GetPainContactRadius("Pectorals");
+                    float pecScanR = pecSurfR + LoveKinematicTracker.MaxScanDistance;
 
                     if (r.LeftPectoral != null)
                     {
-                        Vector3 p = r.LeftPectoral.position + offset;
-                        _spheres.Add(new GizmoSphere { Center = p, Radius = surfR, IsYellow = false });
-                        _spheres.Add(new GizmoSphere { Center = p, Radius = painR, IsYellow = true });
+                        Vector3 lPecFwd = r.LeftPectoral.forward;
+                        Vector3 p = r.LeftPectoral.position + lPecFwd * LoveKinematicTracker.PectoralForwardOffset;
+                        _spheres.Add(new GizmoSphere { Center = p, Radius = pecSurfR, Color = GizmoColor.Green, IsHemisphere = true, FrontDir = lPecFwd });
+                        _spheres.Add(new GizmoSphere { Center = p, Radius = pecPainR, Color = GizmoColor.Yellow, IsHemisphere = true, FrontDir = lPecFwd });
+                        _spheres.Add(new GizmoSphere { Center = p, Radius = pecScanR, Color = GizmoColor.Blue, IsHemisphere = true, FrontDir = lPecFwd });
                     }
                     if (r.RightPectoral != null)
                     {
-                        Vector3 p = r.RightPectoral.position + offset;
-                        _spheres.Add(new GizmoSphere { Center = p, Radius = surfR, IsYellow = false });
-                        _spheres.Add(new GizmoSphere { Center = p, Radius = painR, IsYellow = true });
+                        Vector3 rPecFwd = r.RightPectoral.forward;
+                        Vector3 p = r.RightPectoral.position + rPecFwd * LoveKinematicTracker.PectoralForwardOffset;
+                        _spheres.Add(new GizmoSphere { Center = p, Radius = pecSurfR, Color = GizmoColor.Green, IsHemisphere = true, FrontDir = rPecFwd });
+                        _spheres.Add(new GizmoSphere { Center = p, Radius = pecPainR, Color = GizmoColor.Yellow, IsHemisphere = true, FrontDir = rPecFwd });
+                        _spheres.Add(new GizmoSphere { Center = p, Radius = pecScanR, Color = GizmoColor.Blue, IsHemisphere = true, FrontDir = rPecFwd });
                     }
                 }
 
@@ -169,23 +189,25 @@ namespace FurnitureAnimations
                 {
                     float surfR = Mathf.Max(0.025f, LoveKinematicTracker.GetZoneSurfaceRadius("Mouth"));
                     float painR = surfR + LoveKinematicTracker.GetPainContactRadius("Mouth");
-                    _spheres.Add(new GizmoSphere { Center = r.TongueTip.position, Radius = surfR, IsYellow = false });
-                    _spheres.Add(new GizmoSphere { Center = r.TongueTip.position, Radius = painR, IsYellow = true });
+                    float scanR = surfR + LoveKinematicTracker.MaxScanDistance;
+                    _spheres.Add(new GizmoSphere { Center = r.TongueTip.position, Radius = surfR, Color = GizmoColor.Green });
+                    _spheres.Add(new GizmoSphere { Center = r.TongueTip.position, Radius = painR, Color = GizmoColor.Yellow });
+                    _spheres.Add(new GizmoSphere { Center = r.TongueTip.position, Radius = scanR, Color = GizmoColor.Blue });
                 }
                 if (r.Vagina != null)
-                    _spheres.Add(new GizmoSphere { Center = r.Vagina.position, Radius = LoveKinematicTracker.GetZoneSurfaceRadius("Vagina"), IsYellow = false });
+                    _spheres.Add(new GizmoSphere { Center = r.Vagina.position, Radius = LoveKinematicTracker.GetZoneSurfaceRadius("Vagina"), Color = GizmoColor.Green });
                 if (r.Clitoris != null)
-                    _spheres.Add(new GizmoSphere { Center = r.Clitoris.position, Radius = LoveKinematicTracker.GetZoneSurfaceRadius("Clitoris"), IsYellow = false });
+                    _spheres.Add(new GizmoSphere { Center = r.Clitoris.position, Radius = LoveKinematicTracker.GetZoneSurfaceRadius("Clitoris"), Color = GizmoColor.Green });
 
                 // --- ЖЁЛТЫЕ АКТИВНЫЕ ДАТЧИКИ (кисти и стопы) ---
                 if (r.LeftHand != null)
-                    _spheres.Add(new GizmoSphere { Center = r.LeftHand.position, Radius = 0.03f, IsYellow = true });
+                    _spheres.Add(new GizmoSphere { Center = r.LeftHand.position, Radius = 0.03f, Color = GizmoColor.Yellow });
                 if (r.RightHand != null)
-                    _spheres.Add(new GizmoSphere { Center = r.RightHand.position, Radius = 0.03f, IsYellow = true });
+                    _spheres.Add(new GizmoSphere { Center = r.RightHand.position, Radius = 0.03f, Color = GizmoColor.Yellow });
                 if (r.LeftFoot != null)
-                    _spheres.Add(new GizmoSphere { Center = r.LeftFoot.position, Radius = 0.035f, IsYellow = true });
+                    _spheres.Add(new GizmoSphere { Center = r.LeftFoot.position, Radius = 0.035f, Color = GizmoColor.Yellow });
                 if (r.RightFoot != null)
-                    _spheres.Add(new GizmoSphere { Center = r.RightFoot.position, Radius = 0.035f, IsYellow = true });
+                    _spheres.Add(new GizmoSphere { Center = r.RightFoot.position, Radius = 0.035f, Color = GizmoColor.Yellow });
             }
 
             // --- ЖЁЛТЫЕ ЛИНИИ СБЛИЖЕНИЯ ---
@@ -220,6 +242,7 @@ namespace FurnitureAnimations
                 }
             }
         }
+
         private void AddThighGizmos(Transform thighBend, Transform shin)
         {
             if (thighBend == null || shin == null) return;
@@ -227,9 +250,13 @@ namespace FurnitureAnimations
             Vector3 end = shin.position;
             float surfR = LoveKinematicTracker.ThighSurfaceRadius;
             float painR = surfR + LoveKinematicTracker.GetPainContactRadius("Thighs");
-            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = surfR, IsYellow = false });
-            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = painR, IsYellow = true });
+            float scanR = surfR + LoveKinematicTracker.MaxScanDistance;
+
+            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = surfR, Color = GizmoColor.Green });
+            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = painR, Color = GizmoColor.Yellow });
+            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = scanR, Color = GizmoColor.Blue });
         }
+
         private void TryAddProximityLine(Transform limb, LoveKinematicTracker.CharacterRigCache tgtRig, string targetZone)
         {
             if (limb == null) return;
@@ -251,12 +278,16 @@ namespace FurnitureAnimations
             for (int i = 0; i < _spheres.Count; i++)
             {
                 var s = _spheres[i];
-                ProjectWireSphere(cam, s.Center, s.Radius, 24, s.IsYellow ? YellowColor : GreenColor);
+                Color col = ResolveColor(s.Color);
+                if (s.IsHemisphere)
+                    ProjectWireHemisphere(cam, s.Center, s.FrontDir, s.Radius, 24, col);
+                else
+                    ProjectWireSphere(cam, s.Center, s.Radius, 24, col);
             }
             for (int i = 0; i < _capsules.Count; i++)
             {
                 var c = _capsules[i];
-                ProjectWireCapsule(cam, c.Start, c.End, c.Radius, 24, c.IsYellow ? YellowColor : GreenColor);
+                ProjectWireCapsule(cam, c.Start, c.End, c.Radius, 24, ResolveColor(c.Color));
             }
             for (int i = 0; i < _lines.Count; i++)
             {
@@ -264,6 +295,7 @@ namespace FurnitureAnimations
             }
             FlushScreenSegments();
         }
+
         private void ProjectLine3(Camera cam, Vector3 a, Vector3 b, Color color)
         {
             Vector3 sa = cam.WorldToScreenPoint(a);
@@ -292,6 +324,34 @@ namespace FurnitureAnimations
             Vector3 ortho2 = Vector3.Cross(normal, ortho1).normalized;
 
             ProjectCircle(cam, horizonCenter, ortho1, ortho2, horizonRadius, segments, color);
+        }
+
+        private void ProjectWireHemisphere(Camera cam, Vector3 center, Vector3 frontDir, float radius, int segments, Color color)
+        {
+            Vector3 toCenter = center - cam.transform.position;
+            float dist = toCenter.magnitude;
+            if (dist <= radius + 0.01f) return;
+
+            Vector3 viewNormal = toCenter / dist;
+            Vector3 f = frontDir.normalized;
+
+            // 1. Экваториальное основание полусферы (круг на грудной клетке, перпендикулярный frontDir)
+            Vector3 refUp = Mathf.Abs(Vector3.Dot(f, Vector3.up)) > 0.9f ? Vector3.right : Vector3.up;
+            Vector3 eq1 = Vector3.Cross(f, refUp).normalized;
+            Vector3 eq2 = Vector3.Cross(f, eq1).normalized;
+            ProjectCircle(cam, center, eq1, eq2, radius, segments, color);
+
+            // 2. Силуэтная дуга купола от краёв основания в сторону frontDir
+            Vector3 baseAxis = Vector3.Cross(viewNormal, f);
+            if (baseAxis.sqrMagnitude < 1e-5f) return;
+            baseAxis.Normalize();
+
+            Vector3 domeDir = Vector3.Cross(baseAxis, viewNormal).normalized;
+            if (Vector3.Dot(domeDir, f) < 0f)
+                domeDir = -domeDir;
+
+            int halfSegs = Mathf.Max(10, segments / 2);
+            ProjectHalfCircle(cam, center, baseAxis, domeDir, radius, halfSegs, color);
         }
 
         private void ProjectWireCapsule(Camera cam, Vector3 a, Vector3 b, float radius, int segments, Color color)
