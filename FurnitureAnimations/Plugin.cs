@@ -1,7 +1,6 @@
 ﻿using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using CompanionEmotionsMod;
 using FurnitureAnimations;
 using HarmonyLib;
 
@@ -15,7 +14,7 @@ namespace FurnitureAnimationsMod
     {
         public const string PluginGuid = "com.lorifel007.furnitureanimations";
         public const string PluginName = "Furniture Animations Mod";
-        public const string PluginVersion = "1.13.7";
+        public const string PluginVersion = "1.13.8";
 
         public static ManualLogSource Log;
         private Harmony harmony;
@@ -75,8 +74,8 @@ namespace FurnitureAnimationsMod
                 "True: Forces all unused bones to reset to zero (prevents pose dependency). False: Enables original additive behavior from Aedenthorn."
             );
 
-            SlotsPanelOffsetX = Config.Bind("MultiSeatUI", "SlotsPanelOffsetX", 650f, "Horizontal offset from screen center for companion portrait slots in UIPose");
-            SlotsPanelOffsetY = Config.Bind("MultiSeatUI", "SlotsPanelOffsetY", 100f, "Vertical offset from screen center for companion portrait slots in UIPose");
+            SlotsPanelOffsetX = Config.Bind("MultiSeatUI", "SlotsPanelOffsetX", 375f, "Horizontal offset from screen center for companion portrait slots in UIPose");
+            SlotsPanelOffsetY = Config.Bind("MultiSeatUI", "SlotsPanelOffsetY", -75f, "Vertical offset from screen center for companion portrait slots in UIPose");
 
             this.gameObject.AddComponent<LoveSensorGeometry>();
 
