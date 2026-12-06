@@ -13,6 +13,9 @@ namespace FurnitureAnimations
         // source, sourceZone, target, targetZone, intensity (0..1)
         public static event Action<CharacterCustomization, string, CharacterCustomization, string, float> OnImpactSample;
 
+        // source, sourceZone, target, targetZone, exactSubZone, intensity (0..1), impactVelocity
+        public static event Action<CharacterCustomization, string, CharacterCustomization, string, string, float, Vector3> OnDetailedImpactSample;
+
         private static readonly HashSet<int> _furnitureLockedActors = new HashSet<int>();
 
         public static void SetFurnitureLock(CharacterCustomization actor, bool locked)
@@ -48,6 +51,19 @@ namespace FurnitureAnimations
         {
             OnImpactSample?.Invoke(source, sourceZone, target, targetZone, intensity);
         }
+
+        internal static void RaiseDetailedImpact(
+            CharacterCustomization source,
+            string sourceZone,
+            CharacterCustomization target,
+            string targetZone,
+            string exactSubZone,
+            float intensity,
+            Vector3 impactVelocity)
+        {
+            OnDetailedImpactSample?.Invoke(source, sourceZone, target, targetZone, exactSubZone, intensity, impactVelocity);
+        }
+
     }
 
     public static class LoveKinematicTracker
@@ -221,11 +237,11 @@ namespace FurnitureAnimations
                     Vector3 lPelvis = baseBack - right * PelvisSideOffset;
                     Vector3 rPelvis = baseBack + right * PelvisSideOffset;
 
-                    Vector3 nearestPelvis = (srcPos.Value - lPelvis).sqrMagnitude <= (srcPos.Value - rPelvis).sqrMagnitude
-                        ? lPelvis
-                        : rPelvis;
+                    bool isLeft = (srcPos.Value - lPelvis).sqrMagnitude <= (srcPos.Value - rPelvis).sqrMagnitude;
+                    Vector3 nearestPelvis = isLeft ? lPelvis : rPelvis;
+                    string subZoneId = isLeft ? "LeftPelvis" : "RightPelvis";
 
-                    EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Pelvis", "Pelvis", nearestPelvis, dt);
+                    EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Pelvis", subZoneId, nearestPelvis, dt);
                 }
                 return;
             }
@@ -317,6 +333,9 @@ namespace FurnitureAnimations
                         }
 
                         LoveKinematicBridge.RaiseImpact(src, uniqueSourceId, tgt, logicalTargetZone, intensity);
+
+                        Vector3 impactVelocity = (relVec - prevRel) / dt;
+                        LoveKinematicBridge.RaiseDetailedImpact(src, uniqueSourceId, tgt, logicalTargetZone, uniqueTargetId, intensity, impactVelocity);
                     }
                 }
             }
