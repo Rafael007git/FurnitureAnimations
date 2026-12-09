@@ -23,6 +23,7 @@ namespace FurnitureAnimations
             public Vector3 End;
             public float Radius;
             public GizmoColor Color;
+            public bool IsCylinder;
         }
 
         private struct GizmoLine
@@ -246,15 +247,15 @@ namespace FurnitureAnimations
         private void AddThighGizmos(Transform thighBend, Transform shin)
         {
             if (thighBend == null || shin == null) return;
-            Vector3 start = Vector3.Lerp(thighBend.position, shin.position, 0.20f);
-            Vector3 end = shin.position;
+            Vector3 start = Vector3.Lerp(thighBend.position, shin.position, 0.25f);
+            Vector3 end = Vector3.Lerp(thighBend.position, shin.position, 0.92f);
             float surfR = LoveKinematicTracker.ThighSurfaceRadius;
             float painR = surfR + LoveKinematicTracker.GetPainContactRadius("Thighs");
             float scanR = surfR + LoveKinematicTracker.MaxScanDistance;
 
-            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = surfR, Color = GizmoColor.Green });
-            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = painR, Color = GizmoColor.Yellow });
-            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = scanR, Color = GizmoColor.Blue });
+            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = surfR, Color = GizmoColor.Green, IsCylinder = true });
+            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = painR, Color = GizmoColor.Yellow, IsCylinder = true });
+            _capsules.Add(new GizmoCapsule { Start = start, End = end, Radius = scanR, Color = GizmoColor.Blue, IsCylinder = true });
         }
 
         private void TryAddProximityLine(Transform limb, LoveKinematicTracker.CharacterRigCache tgtRig, string targetZone)
@@ -354,7 +355,7 @@ namespace FurnitureAnimations
             ProjectHalfCircle(cam, center, baseAxis, domeDir, radius, halfSegs, color);
         }
 
-        private void ProjectWireCapsule(Camera cam, Vector3 a, Vector3 b, float radius, int segments, Color color)
+        private void ProjectWireCapsule(Camera cam, Vector3 a, Vector3 b, float radius, int segments, Color color, bool isCylinder = false)
         {
             Vector3 axis = b - a;
             if (axis.sqrMagnitude < 1e-6f)
@@ -374,14 +375,34 @@ namespace FurnitureAnimations
             }
             side.Normalize();
 
-            // Две наружные образующие линии по краям капсулы относительно камеры
+            // Две наружные образующие линии по краям относительно камеры
             ProjectLine3(cam, a + side * radius, b + side * radius, color);
             ProjectLine3(cam, a - side * radius, b - side * radius, color);
 
-            // Две полуокружности на торцах капсулы (от -side до +side через -axis и +axis)
-            int halfSegs = Mathf.Max(8, segments / 2);
-            ProjectHalfCircle(cam, a, side, -axis, radius, halfSegs, color);
-            ProjectHalfCircle(cam, b, side, axis, radius, halfSegs, color);
+            if (isCylinder)
+            {
+                // Полные 3D-окружности на обоих донышках цилиндра (в плоскости side и up)
+                Vector3 up = Vector3.Cross(axis, side).normalized;
+                int circleSegs = Mathf.Max(16, segments);
+                float step = (Mathf.PI * 2f) / circleSegs;
+
+                Vector3 prevOffset = side * radius;
+                for (int i = 1; i <= circleSegs; i++)
+                {
+                    float angle = step * i;
+                    Vector3 nextOffset = (side * Mathf.Cos(angle) + up * Mathf.Sin(angle)) * radius;
+                    ProjectLine3(cam, a + prevOffset, a + nextOffset, color);
+                    ProjectLine3(cam, b + prevOffset, b + nextOffset, color);
+                    prevOffset = nextOffset;
+                }
+            }
+            else
+            {
+                // Две полуокружности на торцах капсулы
+                int halfSegs = Mathf.Max(8, segments / 2);
+                ProjectHalfCircle(cam, a, side, -axis, radius, halfSegs, color);
+                ProjectHalfCircle(cam, b, side, axis, radius, halfSegs, color);
+            }
         }
 
         private void ProjectHalfCircle(Camera cam, Vector3 center, Vector3 startAxis, Vector3 apexAxis, float radius, int segments, Color color)

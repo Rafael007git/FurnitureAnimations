@@ -15,6 +15,7 @@ namespace FurnitureAnimations
 
         // source, sourceZone, target, targetZone, exactSubZone, intensity (0..1), impactVelocity
         public static event Action<CharacterCustomization, string, CharacterCustomization, string, string, float, Vector3> OnDetailedImpactSample;
+        public static event DetailedProximitySampleHandler OnDetailedProximitySample;
 
         private static readonly HashSet<int> _furnitureLockedActors = new HashSet<int>();
 
@@ -53,15 +54,39 @@ namespace FurnitureAnimations
         }
 
         internal static void RaiseDetailedImpact(
+            CharacterCustomization source, string sourceZone,
+            CharacterCustomization target, string targetZone,
+            string exactSubZone, float intensity, Vector3 impactVelocity)
+        {
+            int subCount = OnDetailedImpactSample != null ? OnDetailedImpactSample.GetInvocationList().Length : 0;
+            if (Plugin.EnableDebugRadar != null && Plugin.EnableDebugRadar.Value)
+            {
+                Plugin.Log?.LogInfo($"[ImpactDiag] RaiseDetailedImpact -> {target?.characterName}.{exactSubZone} (subscribers={subCount})");
+            }
+            OnDetailedImpactSample?.Invoke(source, sourceZone, target, targetZone, exactSubZone, intensity, impactVelocity);
+        }
+
+        public delegate void DetailedProximitySampleHandler(
             CharacterCustomization source,
             string sourceZone,
             CharacterCustomization target,
             string targetZone,
             string exactSubZone,
-            float intensity,
-            Vector3 impactVelocity)
+            float distance,
+            float maxContactRadius,
+            Vector3 worldRelativeVelocity
+        );
+
+        internal static void RaiseDetailedProximity(
+            CharacterCustomization source, string sourceZone,
+            CharacterCustomization target, string targetZone,
+            string exactSubZone, float distance, float maxContactRadius,
+            Vector3 worldRelativeVelocity)
         {
-            OnDetailedImpactSample?.Invoke(source, sourceZone, target, targetZone, exactSubZone, intensity, impactVelocity);
+            OnDetailedProximitySample?.Invoke(
+                source, sourceZone, target, targetZone,
+                exactSubZone, distance, maxContactRadius, worldRelativeVelocity
+            );
         }
 
     }
@@ -95,7 +120,7 @@ namespace FurnitureAnimations
         internal const float ThighSurfaceRadius = 0.07f;  // Средний радиус мягких тканей бедра
         internal const float PectoralForwardOffset = 0.15f;
         internal const float PectoralSurfaceRadius = 0.05f;
-        internal const float MaxScanDistance = 0.30f;
+        internal const float MaxScanDistance = 0.20f;   // Синие сферы
 
         private static float _nextFurnitureSampleTime;
         private static float _nextFreePoseSampleTime;
@@ -296,8 +321,9 @@ namespace FurnitureAnimations
                 if (Vector3.Dot(relVec, chestForward) < -0.02f) return;
             }
 
-            string key = $"{src.GetInstanceID()}{uniqueSourceId}{tgt.GetInstanceID()}_{uniqueTargetId}";
-            Vector3 prevRel = _prevRelVectors.TryGetValue(key, out Vector3 v) ? v : relVec;
+            string key = $"{src.GetInstanceID()}_{uniqueSourceId}_{tgt.GetInstanceID()}_{uniqueTargetId}";
+            bool hasPrev = _prevRelVectors.TryGetValue(key, out Vector3 v);
+            Vector3 prevRel = hasPrev ? v : relVec;
             _prevRelVectors[key] = relVec;
 
             float surfaceRadius = GetZoneSurfaceRadius(logicalTargetZone);
@@ -308,6 +334,16 @@ namespace FurnitureAnimations
             {
                 float relativeSpeed = Vector3.Distance(relVec, prevRel) / dt;
                 LoveKinematicBridge.RaiseSample(src, uniqueSourceId, tgt, uniqueTargetId, dist, relativeSpeed);
+            }
+
+            float maxContactRadius = GetPainContactRadius(logicalTargetZone);
+            if (dist <= maxContactRadius)
+            {
+                Vector3 worldRelVel = hasPrev ? (relVec - prevRel) / dt : Vector3.zero;
+                LoveKinematicBridge.RaiseDetailedProximity(
+                    src, uniqueSourceId, tgt, logicalTargetZone,
+                    uniqueTargetId, dist, maxContactRadius, worldRelVel
+                );
             }
 
             // Проверка болевого импульса (шлепок или пощёчина)
@@ -406,20 +442,31 @@ namespace FurnitureAnimations
         }
         private static Vector3? GetNearestThighPoint(CharacterRigCache r, Vector3? refPos)
         {
-            Vector3? l = ClosestPointOnSegment(r.LeftThighBend, r.LeftShin, refPos);
-            Vector3? re = ClosestPointOnSegment(r.RightThighBend, r.RightShin, refPos);
+            Vector3? l = ClosestPointOnCylinderSegment(r.LeftThighBend, r.LeftShin, refPos);
+            Vector3? re = ClosestPointOnCylinderSegment(r.RightThighBend, r.RightShin, refPos);
             return PickNearest(l, re, refPos);
         }
-        private static Vector3? ClosestPointOnSegment(Transform a, Transform b, Vector3? p)
+
+        private static Vector3? ClosestPointOnCylinderSegment(Transform thighBend, Transform shin, Vector3? refPos)
         {
-            if (a == null || b == null) return null;
-            if (!p.HasValue) return (a.position + b.position) * 0.5f;
-            Vector3 ab = b.position - a.position;
-            float sqrLen = ab.sqrMagnitude;
-            if (sqrLen < 1e-6f) return a.position;
-            float t = Mathf.Clamp01(Vector3.Dot(p.Value - a.position, ab) / sqrLen);
-            return a.position + ab * t;
+            if (thighBend == null || shin == null || !refPos.HasValue) return null;
+
+            // Ось цилиндра бедра: от отступа ниже тазобедренного сустава до колена
+            Vector3 a = Vector3.Lerp(thighBend.position, shin.position, 0.25f);
+            Vector3 b = Vector3.Lerp(thighBend.position, shin.position, 0.92f);
+
+            Vector3 ab = b - a;
+            float lenSq = ab.sqrMagnitude;
+            if (lenSq < 0.0001f) return null;
+
+            float t = Vector3.Dot(refPos.Value - a, ab) / lenSq;
+
+            // Строго отсекаем всё, что выше верхнего торца или ниже нижнего торца (без полусфер!)
+            if (t < 0f || t > 1f) return null;
+
+            return a + ab * t;
         }
+
         internal static CharacterRigCache GetOrBuildRig(CharacterCustomization cc)
         {
             if (_rigCache.TryGetValue(cc, out var cached) && cached.Pelvis != null)
