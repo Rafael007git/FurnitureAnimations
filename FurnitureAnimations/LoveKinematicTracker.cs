@@ -119,13 +119,13 @@ namespace FurnitureAnimations
         internal const float PelvisSurfaceRadius = 0.10f; // Радиус полусферы (~19 см диаметр)
         internal const float ThighSurfaceRadius = 0.07f;  // Средний радиус мягких тканей бедра
         internal const float PectoralForwardOffset = 0.15f;
-        internal const float PectoralSurfaceRadius = 0.05f;
+        internal const float PectoralSurfaceRadius = 0.075f;
         internal const float MaxScanDistance = 0.20f;   // Синие сферы
 
         private static float _nextFurnitureSampleTime;
         private static float _nextFreePoseSampleTime;
         private const float SampleInterval = 0.05f; // 20 Гц
-        
+
         private static readonly Dictionary<string, float> _impactCooldowns = new Dictionary<string, float>();
         private const float MinImpactSpeed = 0.65f;
         private const float MaxImpactSpeed = 2.40f;
@@ -273,8 +273,8 @@ namespace FurnitureAnimations
 
             if (targetZone == "Thighs")
             {
-                Vector3? lThigh = ResolveSingleThighPos(tgtRig.LeftThighBend, tgtRig.LeftShin, srcPos.Value);
-                Vector3? rThigh = ResolveSingleThighPos(tgtRig.RightThighBend, tgtRig.RightShin, srcPos.Value);
+                Vector3? lThigh = ClosestPointOnCylinderSegment(tgtRig.LeftThighBend, tgtRig.LeftShin, srcPos.Value);
+                Vector3? rThigh = ClosestPointOnCylinderSegment(tgtRig.RightThighBend, tgtRig.RightShin, srcPos.Value);
                 EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Thighs", "LeftThigh", lThigh, dt);
                 EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, "Thighs", "RightThigh", rThigh, dt);
                 return;
@@ -294,16 +294,7 @@ namespace FurnitureAnimations
             Vector3? tgtPos = ResolveZonePos(tgtRig, targetZone, srcPos);
             EvaluateConcreteTarget(src, logicalSourceZone, uniqueSourceId, srcPos.Value, tgt, tgtRig, targetZone, targetZone, tgtPos, dt);
         }
-        private static Vector3? ResolveSingleThighPos(Transform thighBend, Transform shin, Vector3 refPos)
-        {
-            if (thighBend == null || shin == null) return null;
-            Vector3 thighStart = Vector3.Lerp(thighBend.position, shin.position, 0.20f);
-            Vector3 ab = shin.position - thighStart;
-            float sqrLen = ab.sqrMagnitude;
-            if (sqrLen < 1e-6f) return thighStart;
-            float t = Mathf.Clamp01(Vector3.Dot(refPos - thighStart, ab) / sqrLen);
-            return thighStart + ab * t;
-        }
+
         private static void EvaluateConcreteTarget(
             CharacterCustomization src, string logicalSourceZone, string uniqueSourceId, Vector3 srcPos,
             CharacterCustomization tgt, CharacterRigCache tgtRig,

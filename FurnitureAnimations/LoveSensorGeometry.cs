@@ -288,7 +288,7 @@ namespace FurnitureAnimations
             for (int i = 0; i < _capsules.Count; i++)
             {
                 var c = _capsules[i];
-                ProjectWireCapsule(cam, c.Start, c.End, c.Radius, 24, ResolveColor(c.Color));
+                ProjectWireCapsule(cam, c.Start, c.End, c.Radius, 24, ResolveColor(c.Color), c.IsCylinder);
             }
             for (int i = 0; i < _lines.Count; i++)
             {
