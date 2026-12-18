@@ -309,7 +309,10 @@ namespace FurnitureAnimationsMod
 
             _localBasePos = _character.transform.position;
             _localBaseRot = _character.transform.rotation;
-            _recordToFurnitureRotModifier = Quaternion.identity;
+            Quaternion recordStartRot = (_animData.startRot != null && _animData.startRot.Length >= 3)
+            ? Quaternion.Euler(ArrayToVector3(_animData.startRot)) : Quaternion.identity;
+            _recordToFurnitureRotModifier = _localBaseRot * Quaternion.Inverse(recordStartRot);
+
 
             if (_character.anim != null)
             {
