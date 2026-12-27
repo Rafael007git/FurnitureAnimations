@@ -142,7 +142,7 @@
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <PropertyGroup>
-    <PostBuildEvent>xcopy "$(TargetDir)$(TargetName).dll" "C:\GamesP\SWPT VR\BepInEx\plugins\" /Y /I
-</PostBuildEvent>
+    <PostBuildEvent>if not exist "C:\Program Files (x86)\Steam\steamapps\common\She Will Punish Them\BepInEx\plugins\" mkdir "C:\Program Files (x86)\Steam\steamapps\common\She Will Punish Them\BepInEx\plugins\"
+copy /Y "$(TargetDir)$(TargetName).*" "C:\Program Files (x86)\Steam\steamapps\common\She Will Punish Them\BepInEx\plugins\"</PostBuildEvent>
   </PropertyGroup>
 </Project>

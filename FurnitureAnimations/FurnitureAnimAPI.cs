@@ -1,5 +1,7 @@
-﻿using System;
+﻿using FurnitureAnimations;
+using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 
 namespace FurnitureAnimationsMod
@@ -116,6 +118,77 @@ namespace FurnitureAnimationsMod
             if (companion == null) return 0f;
             AnimationAudioManager audioMgr = companion.GetComponent<AnimationAudioManager>();
             return audioMgr != null ? audioMgr.GetRemainingTrackTime() : 0f;
+        }
+
+        // =========================================================================
+        // КОНТРАКТ ДЛЯ LIVING COMPANIONS (STANDALONE JSON & KINEMATIC LOCK)
+        // =========================================================================
+
+        public static bool PlayStandaloneJsonFile(
+            CharacterCustomization target,
+            string jsonFilePath,
+            HashSet<string> boneMask = null,
+            bool ignoreRootTransform = true,
+            bool keepNativeAnimatorAlive = false,
+            float speed = 1.0f)
+        {
+            if (target == null || string.IsNullOrEmpty(jsonFilePath) || !File.Exists(jsonFilePath))
+                return false;
+
+            try
+            {
+                string json = File.ReadAllText(jsonFilePath);
+                PoseAnimationData data = Newtonsoft.Json.JsonConvert.DeserializeObject<PoseAnimationData>(json);
+                if (data == null || data.deltas == null || data.deltas.Count == 0)
+                    return false;
+
+                if (string.IsNullOrEmpty(data.name))
+                    data.name = Path.GetFileNameWithoutExtension(jsonFilePath);
+
+                var existingPlayer = target.gameObject.GetComponent<FurnitureAnimationPlayer>();
+                if (existingPlayer != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(existingPlayer);
+                }
+
+                var player = target.gameObject.AddComponent<FurnitureAnimationPlayer>();
+                player.PlayStandalone(target, data, boneMask, ignoreRootTransform, keepNativeAnimatorAlive, speed);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogError($"[FurnitureAnimAPI] PlayStandaloneJsonFile failed for '{jsonFilePath}': {ex.Message}");
+                return false;
+            }
+        }
+
+        public static void StopStandaloneJsonFile(CharacterCustomization target)
+        {
+            if (target == null) return;
+
+            var existingPlayer = target.gameObject.GetComponent<FurnitureAnimationPlayer>();
+            if (existingPlayer != null)
+            {
+                UnityEngine.Object.DestroyImmediate(existingPlayer);
+            }
+
+            if (target.anim != null)
+            {
+                target.anim.enabled = true;
+                target.anim.speed = 1f;
+            }
+        }
+
+        public static bool IsPlayingStandalone(CharacterCustomization target)
+        {
+            if (target == null) return false;
+            return target.gameObject.GetComponent<FurnitureAnimationPlayer>() != null;
+        }
+
+        public static void SetKinematicTracking(CharacterCustomization target, bool enabled)
+        {
+            if (target == null) return;
+            LoveKinematicBridge.SetFurnitureLock(target, !enabled);
         }
 
         // =========================================================================

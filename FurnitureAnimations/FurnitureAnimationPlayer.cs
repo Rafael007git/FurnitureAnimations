@@ -15,6 +15,7 @@ namespace FurnitureAnimationsMod
         Bezier
     }
 
+    [DefaultExecutionOrder(10500)]
     public class FurnitureAnimationPlayer : MonoBehaviour
     {
         public static FurnitureAnimationPlayer Instance { get; private set; }
@@ -26,6 +27,9 @@ namespace FurnitureAnimationsMod
 
         private Furniture _targetFurniture;                 // Ссылка на целевой объект мебели
         private bool _isPreviewMode = false;                // Флаг предпросмотра в мировых координатах Free Pose
+        private HashSet<string> _partialBoneMask = null;
+        private bool _ignoreRootTransform = false;
+        private bool _keepNativeAnimatorAlive = false;
         private Vector3 _localBasePos;                      // Стартовая локальная позиция из конфига
         private Quaternion _localBaseRot;                   // Стартовый локальный поворот из конфига
         private Quaternion _recordToFurnitureRotModifier;   // Переводчик осей из пространства записи в мебель
@@ -339,6 +343,72 @@ namespace FurnitureAnimationsMod
             Plugin.Log.LogInfo($"[PreviewPlayer] Запущен предпросмотр '{rawData.name ?? "Unsaved"}' (скорость {_speedModifier * 100:F0}%).");
         }
 
+        public void PlayStandalone(
+            CharacterCustomization character,
+            PoseAnimationData rawData,
+            HashSet<string> boneMask = null,
+            bool ignoreRootTransform = true,
+            bool keepNativeAnimatorAlive = false,
+            float speed = 1.0f)
+        {
+            if (character == null || rawData == null || rawData.deltas == null || rawData.deltas.Count == 0)
+            {
+                Plugin.Log.LogError("[StandalonePlayer] Некорректные данные для запуска анимации.");
+                Destroy(this);
+                return;
+            }
+
+            _character = character;
+            _animData = rawData;
+            CharacterStateHelper.SetLastAnimatedClip(character, rawData.name);
+            _targetFurniture = null;
+            _isPreviewMode = true;
+            _partialBoneMask = boneMask;
+            _ignoreRootTransform = ignoreRootTransform;
+            _keepNativeAnimatorAlive = keepNativeAnimatorAlive;
+            _speedModifier = Mathf.Clamp(speed, 0.1f, 3.0f);
+            _currentEaseMode = HasAnyBezier(_animData) ? EaseMode.Bezier : EaseMode.Linear;
+
+            _localBasePos = _character.transform.position;
+            _localBaseRot = _character.transform.rotation;
+            Quaternion recordStartRot = (_animData.startRot != null && _animData.startRot.Length >= 3)
+                ? Quaternion.Euler(ArrayToVector3(_animData.startRot))
+                : Quaternion.identity;
+            _recordToFurnitureRotModifier = _localBaseRot * Quaternion.Inverse(recordStartRot);
+
+            if (_character.anim != null)
+            {
+                if (_keepNativeAnimatorAlive)
+                {
+                    _character.anim.enabled = true;
+                    _character.anim.speed = 1f;
+                }
+                else
+                {
+                    _character.anim.enabled = true;
+                    _character.anim.speed = 1f;
+                    _character.anim.Update(0f);
+
+                    _character.anim.applyRootMotion = false;
+                    _character.anim.speed = 0f;
+                    _character.anim.enabled = false;
+                }
+            }
+
+            _boneCache.Clear();
+            CacheSkeletonRecursive(_character.transform);
+            AbsoluteSkeletalReset(_animData.boneStartDict);
+
+            SpawnHandProps();
+
+            _currentTransitionIndex = 0;
+            _gameFrameCounter = 0;
+            _totalTargetFrames = 0;
+            _reversing = false;
+
+            Plugin.Log.LogInfo($"[StandalonePlayer] Запущена анимация '{rawData.name}' на '{character.name}' (маска: {(boneMask != null ? boneMask.Count.ToString() : "All")}).");
+        }
+
         public void ChangeSpeed(float delta)
         {
             _speedModifier = Mathf.Clamp(_speedModifier + delta, 0.1f, 3.0f);
@@ -412,7 +482,7 @@ namespace FurnitureAnimationsMod
             // --- THE COMPACT CHARACTER-CENTRIC SANITY GUARD ---
             // We only self-destruct if the native game or Free Pose Mode forced the Animator back ON.
             // This means another system explicitly requested to take over the character's bones!
-            if (_character.anim != null && _character.anim.enabled)
+            if (!_keepNativeAnimatorAlive && _character.anim != null && _character.anim.enabled)
             {
                 Plugin.Log.LogInfo($"[Engine_Sanity] Native animator was forced ON for '{_character.name}'. Stopping custom loop player.");
                 // This safely triggers OnDestroy(), enabling native speed and cleaning up audio
@@ -525,19 +595,49 @@ namespace FurnitureAnimationsMod
                 Vector3 targetLocalPos = Vector3.LerpUnclamped(startLocalPos, endLocalPos, lerpFraction);
                 Quaternion targetLocalRot = Quaternion.SlerpUnclamped(startLocalRot, endLocalRot, lerpFraction);
 
-                if (_isPreviewMode)
+                if (!_ignoreRootTransform)
                 {
-                    _character.transform.position = targetLocalPos;
-                    _character.transform.rotation = targetLocalRot;
-                }
-                else
-                {
-                    _character.transform.position = _targetFurniture.transform.TransformPoint(targetLocalPos);
-                    _character.transform.rotation = _targetFurniture.transform.rotation * targetLocalRot;
+                    if (_isPreviewMode)
+                    {
+                        _character.transform.position = targetLocalPos;
+                        _character.transform.rotation = targetLocalRot;
+                    }
+                    else
+                    {
+                        _character.transform.position = _targetFurniture.transform.TransformPoint(targetLocalPos);
+                        _character.transform.rotation = _targetFurniture.transform.rotation * targetLocalRot;
+                    }
                 }
 
                 // Сохраняем в кэш для радара
                 this.targetLocalPos = targetLocalPos;
+
+                // 3.5. При активном штатном Animator каждый кадр восстанавливаем статичные кости из boneStartDict,
+                // которые не вошли в deltas.boneDatas (ключицы, позвоночник, бёдра и т.д.)
+                if (_keepNativeAnimatorAlive && _animData.boneStartDict != null)
+                {
+                    foreach (var startKp in _animData.boneStartDict)
+                    {
+                        string bName = startKp.Key;
+                        if (_partialBoneMask != null && !_partialBoneMask.Contains(bName))
+                            continue;
+
+                        if (currentTransitionData.boneDatas != null && currentTransitionData.boneDatas.ContainsKey(bName))
+                            continue;
+
+                        if (_boneCache.TryGetValue(bName, out Transform bTrans) && bTrans != null)
+                        {
+                            BoneDelta d = startKp.Value;
+                            if (d.endRot != null && d.endRot.Length >= 4)
+                                bTrans.localRotation = new Quaternion(d.endRot[0], d.endRot[1], d.endRot[2], d.endRot[3]);
+                            else if (d.endRot != null && d.endRot.Length == 3)
+                                bTrans.localRotation = Quaternion.Euler(d.endRot[0], d.endRot[1], d.endRot[2]);
+
+                            if (d.endPos != null && d.endPos.Length >= 3)
+                                bTrans.localPosition = new Vector3(d.endPos[0], d.endPos[1], d.endPos[2]);
+                        }
+                    }
+                }
 
                 // =========================================================================
                 // 4. ИНТЕРПОЛЯЦИЯ КОСТЕЙ (Остается без изменений)
@@ -546,6 +646,9 @@ namespace FurnitureAnimationsMod
                 {
                     foreach (var kp in currentTransitionData.boneDatas)
                     {
+                        if (_partialBoneMask != null && !_partialBoneMask.Contains(kp.Key))
+                            continue;
+
                         if (_boneCache.TryGetValue(kp.Key, out Transform boneTransform) && boneTransform != null)
                         {
                             Vector3 boneStartPos = ArrayToVector3(kp.Value.startPos);
@@ -588,15 +691,18 @@ namespace FurnitureAnimationsMod
                         {
                             _currentTransitionIndex = 0; // На чистый ноль!
 
-                            if (_isPreviewMode)
+                            if (!_ignoreRootTransform)
                             {
-                                _character.transform.position = _localBasePos;
-                                _character.transform.rotation = _localBaseRot;
-                            }
-                            else
-                            {
-                                _character.transform.position = _targetFurniture.transform.TransformPoint(_localBasePos);
-                                _character.transform.rotation = _targetFurniture.transform.rotation * _localBaseRot;
+                                if (_isPreviewMode)
+                                {
+                                    _character.transform.position = _localBasePos;
+                                    _character.transform.rotation = _localBaseRot;
+                                }
+                                else
+                                {
+                                    _character.transform.position = _targetFurniture.transform.TransformPoint(_localBasePos);
+                                    _character.transform.rotation = _targetFurniture.transform.rotation * _localBaseRot;
+                                }
                             }
                         }
                         else { Destroy(this); return; }
@@ -627,7 +733,7 @@ namespace FurnitureAnimationsMod
                 return;
 
             if (_character == null) return;
-            ApplyBoneDictToCache(_boneCache, boneStartDict);
+            ApplyBoneDictToCache(_boneCache, boneStartDict, _partialBoneMask);
         }
 
         public static void ApplyStaticPose(CharacterCustomization character, Dictionary<string, BoneDelta> boneDict)
@@ -646,10 +752,13 @@ namespace FurnitureAnimationsMod
             ApplyBoneDictToCache(tempCache, boneDict);
         }
 
-        private static void ApplyBoneDictToCache(Dictionary<string, Transform> boneCache, Dictionary<string, BoneDelta> boneDict)
+        private static void ApplyBoneDictToCache(Dictionary<string, Transform> boneCache, Dictionary<string, BoneDelta> boneDict, HashSet<string> boneMask = null)
         {
             foreach (string boneName in DioramaConstants.AnatomyBoneRegistry)
             {
+                if (boneMask != null && !boneMask.Contains(boneName))
+                    continue;
+
                 if (!boneCache.TryGetValue(boneName, out Transform boneTrans) || boneTrans == null)
                     continue;
 
@@ -733,7 +842,10 @@ namespace FurnitureAnimationsMod
                 _character.anim.speed = 1f;
             }
 
-            UnlockExternalMovement();
+            if (!_ignoreRootTransform)
+            {
+                UnlockExternalMovement();
+            }
 
             Plugin.Log.LogInfo("[LocalPlayer] Animation engine deactivated, control returned to native Unity.");
         }
