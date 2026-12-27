@@ -425,24 +425,30 @@ namespace FurnitureAnimations
             }
 
             string key = $"{src.GetInstanceID()}_{uniqueSourceId}_{tgt.GetInstanceID()}_{uniqueTargetId}";
-            bool hasPrev = _prevRelVectors.TryGetValue(key, out Vector3 v);
-            Vector3 prevRel = hasPrev ? v : relVec;
-            _prevRelVectors[key] = relVec;
+
+            // Переводим относительный вектор в локальную систему координат корпуса цели,
+            // чтобы совместная ходьба, бег и повороты пары не давали ложную скорость трения и фантомные удары!
+            Transform refFrame = tgtRig.Pelvis != null ? tgtRig.Pelvis : tgt.transform;
+            Vector3 localRel = refFrame.InverseTransformVector(relVec);
+
+            bool hasPrev = _prevRelVectors.TryGetValue(key, out Vector3 prevLocalRel);
+            _prevRelVectors[key] = localRel;
 
             float surfaceRadius = GetZoneSurfaceRadius(logicalTargetZone);
-            float dist = Mathf.Max(0f, relVec.magnitude - surfaceRadius);
-            float prevDist = Mathf.Max(0f, prevRel.magnitude - surfaceRadius);
+            float dist = Mathf.Max(0f, localRel.magnitude - surfaceRadius);
+            float prevDist = hasPrev ? Mathf.Max(0f, prevLocalRel.magnitude - surfaceRadius) : dist;
 
             if (dist <= MaxScanDistance || prevDist <= MaxScanDistance)
             {
-                float relativeSpeed = Vector3.Distance(relVec, prevRel) / dt;
+                float relativeSpeed = hasPrev ? Vector3.Distance(localRel, prevLocalRel) / dt : 0f;
                 LoveKinematicBridge.RaiseSample(src, uniqueSourceId, tgt, uniqueTargetId, dist, relativeSpeed);
             }
 
             float maxContactRadius = GetPainContactRadius(logicalTargetZone);
             if (dist <= maxContactRadius)
             {
-                Vector3 worldRelVel = hasPrev ? (relVec - prevRel) / dt : Vector3.zero;
+                Vector3 localVel = hasPrev ? (localRel - prevLocalRel) / dt : Vector3.zero;
+                Vector3 worldRelVel = refFrame.TransformVector(localVel);
                 LoveKinematicBridge.RaiseDetailedProximity(
                     src, uniqueSourceId, tgt, logicalTargetZone,
                     uniqueTargetId, dist, maxContactRadius, worldRelVel
@@ -450,7 +456,7 @@ namespace FurnitureAnimations
             }
 
             // Проверка болевого импульса (шлепок или пощёчина)
-            if (logicalSourceZone == "Hands" &&
+            if (hasPrev && logicalSourceZone == "Hands" &&
                 (logicalTargetZone == "Pectorals" || logicalTargetZone == "Thighs" || logicalTargetZone == "Pelvis" || logicalTargetZone == "Mouth"))
             {
                 float contactRadius = GetPainContactRadius(logicalTargetZone);
@@ -473,7 +479,8 @@ namespace FurnitureAnimations
 
                         LoveKinematicBridge.RaiseImpact(src, uniqueSourceId, tgt, logicalTargetZone, intensity);
 
-                        Vector3 impactVelocity = (relVec - prevRel) / dt;
+                        Vector3 localVel = (localRel - prevLocalRel) / dt;
+                        Vector3 impactVelocity = refFrame.TransformVector(localVel);
                         LoveKinematicBridge.RaiseDetailedImpact(src, uniqueSourceId, tgt, logicalTargetZone, uniqueTargetId, intensity, impactVelocity);
                     }
                 }
@@ -621,4 +628,14 @@ namespace FurnitureAnimations
             return Vector3.SqrMagnitude(a.Value - refPos.Value) <= Vector3.SqrMagnitude(b.Value - refPos.Value) ? a : b;
         }
     }
+
+    [DefaultExecutionOrder(25000)]
+    public class LateKinematicRunner : MonoBehaviour
+    {
+        private void LateUpdate()
+        {
+            LoveKinematicTracker.TickFreePose();
+        }
+    }
+
 }

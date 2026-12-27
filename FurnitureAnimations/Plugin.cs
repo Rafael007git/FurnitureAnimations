@@ -78,6 +78,7 @@ namespace FurnitureAnimationsMod
             SlotsPanelOffsetY = Config.Bind("MultiSeatUI", "SlotsPanelOffsetY", -75f, "Vertical offset from screen center for companion portrait slots in UIPose");
 
             this.gameObject.AddComponent<LoveSensorGeometry>();
+            this.gameObject.AddComponent<LateKinematicRunner>();
 
             if (EnableDebugRadar.Value)
             {

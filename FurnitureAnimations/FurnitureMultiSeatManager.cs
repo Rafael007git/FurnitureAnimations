@@ -198,7 +198,6 @@ namespace FurnitureAnimations
         // Поддерживает корректную привязку всех сидящих персонажей (защита от срыва AI)
         public static void MaintainAllOccupants()
         {
-            LoveKinematicTracker.TickFreePose();
             if (_furnitureSlots.Count > 0)
             {
                 LoveKinematicTracker.Tick(_furnitureSlots);
