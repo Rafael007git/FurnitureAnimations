@@ -30,6 +30,7 @@ namespace FurnitureAnimationsMod
         private HashSet<string> _partialBoneMask = null;
         private bool _ignoreRootTransform = false;
         private bool _keepNativeAnimatorAlive = false;
+        private bool _isStandaloneTracked = false;
         private Vector3 _localBasePos;                      // Стартовая локальная позиция из конфига
         private Quaternion _localBaseRot;                   // Стартовый локальный поворот из конфига
         private Quaternion _recordToFurnitureRotModifier;   // Переводчик осей из пространства записи в мебель
@@ -359,6 +360,11 @@ namespace FurnitureAnimationsMod
             }
 
             _character = character;
+            if (!_isStandaloneTracked)
+            {
+                LoveKinematicBridge.SetStandaloneTracking(_character, true);
+                _isStandaloneTracked = true;
+            }
             _animData = rawData;
             CharacterStateHelper.SetLastAnimatedClip(character, rawData.name);
             _targetFurniture = null;
@@ -840,6 +846,12 @@ namespace FurnitureAnimationsMod
             {
                 _character.anim.enabled = true;
                 _character.anim.speed = 1f;
+            }
+
+            if (_isStandaloneTracked && _character != null)
+            {
+                LoveKinematicBridge.SetStandaloneTracking(_character, false);
+                _isStandaloneTracked = false;
             }
 
             if (!_ignoreRootTransform)

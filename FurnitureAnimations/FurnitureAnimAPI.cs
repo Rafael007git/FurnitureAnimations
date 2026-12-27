@@ -188,7 +188,7 @@ namespace FurnitureAnimationsMod
         public static void SetKinematicTracking(CharacterCustomization target, bool enabled)
         {
             if (target == null) return;
-            LoveKinematicBridge.SetFurnitureLock(target, !enabled);
+            LoveKinematicBridge.SetStandaloneTracking(target, enabled);
         }
 
         // =========================================================================

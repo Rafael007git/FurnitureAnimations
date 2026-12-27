@@ -18,18 +18,119 @@ namespace FurnitureAnimations
         public static event DetailedProximitySampleHandler OnDetailedProximitySample;
 
         private static readonly HashSet<int> _furnitureLockedActors = new HashSet<int>();
+        private static readonly HashSet<CharacterCustomization> _furnitureActors = new HashSet<CharacterCustomization>();
+        private static readonly Dictionary<CharacterCustomization, int> _standaloneTrackCounts =
+            new Dictionary<CharacterCustomization, int>();
 
         public static void SetFurnitureLock(CharacterCustomization actor, bool locked)
         {
             if (actor == null) return;
             int id = actor.GetInstanceID();
-            if (locked) _furnitureLockedActors.Add(id);
-            else _furnitureLockedActors.Remove(id);
+            if (locked)
+            {
+                _furnitureLockedActors.Add(id);
+                _furnitureActors.Add(actor);
+            }
+            else
+            {
+                _furnitureLockedActors.Remove(id);
+                _furnitureActors.Remove(actor);
+            }
         }
 
         public static bool IsFurnitureLocked(CharacterCustomization actor)
         {
             return actor != null && _furnitureLockedActors.Contains(actor.GetInstanceID());
+        }
+
+        public static void SetStandaloneTracking(CharacterCustomization actor, bool active)
+        {
+            if (actor == null) return;
+
+            if (active)
+            {
+                if (_standaloneTrackCounts.TryGetValue(actor, out int count))
+                    _standaloneTrackCounts[actor] = count + 1;
+                else
+                    _standaloneTrackCounts[actor] = 1;
+            }
+            else
+            {
+                if (_standaloneTrackCounts.TryGetValue(actor, out int count))
+                {
+                    if (count <= 1)
+                        _standaloneTrackCounts.Remove(actor);
+                    else
+                        _standaloneTrackCounts[actor] = count - 1;
+                }
+            }
+        }
+
+        internal static void FillStandaloneActors(List<CharacterCustomization> buffer)
+        {
+            if (buffer == null || _standaloneTrackCounts.Count == 0) return;
+
+            List<CharacterCustomization> deadKeys = null;
+            foreach (var kvp in _standaloneTrackCounts)
+            {
+                var actor = kvp.Key;
+                if (actor == null || !actor.gameObject.activeInHierarchy)
+                {
+                    if (deadKeys == null) deadKeys = new List<CharacterCustomization>();
+                    deadKeys.Add(actor);
+                    continue;
+                }
+
+                if (!buffer.Contains(actor))
+                    buffer.Add(actor);
+            }
+
+            if (deadKeys != null)
+            {
+                for (int i = 0; i < deadKeys.Count; i++)
+                    _standaloneTrackCounts.Remove(deadKeys[i]);
+            }
+        }
+
+        internal static void AppendNearbyFurnitureActors(List<CharacterCustomization> buffer, float maxDistance = 2.5f)
+        {
+            if (buffer == null || buffer.Count == 0 || _furnitureActors.Count == 0) return;
+
+            float maxDistSqr = maxDistance * maxDistance;
+            int initialCount = buffer.Count;
+            List<CharacterCustomization> deadActors = null;
+
+            foreach (var furnActor in _furnitureActors)
+            {
+                if (furnActor == null || !furnActor.gameObject.activeInHierarchy)
+                {
+                    if (deadActors == null) deadActors = new List<CharacterCustomization>();
+                    deadActors.Add(furnActor);
+                    continue;
+                }
+
+                if (buffer.Contains(furnActor)) continue;
+
+                Vector3 furnPos = furnActor.transform.position;
+                for (int i = 0; i < initialCount; i++)
+                {
+                    var freeActor = buffer[i];
+                    if (freeActor != null && (freeActor.transform.position - furnPos).sqrMagnitude <= maxDistSqr)
+                    {
+                        buffer.Add(furnActor);
+                        break;
+                    }
+                }
+            }
+
+            if (deadActors != null)
+            {
+                for (int i = 0; i < deadActors.Count; i++)
+                {
+                    if (deadActors[i] != null) _furnitureLockedActors.Remove(deadActors[i].GetInstanceID());
+                    _furnitureActors.Remove(deadActors[i]);
+                }
+            }
         }
 
         internal static void RaiseSample(
@@ -163,34 +264,45 @@ namespace FurnitureAnimations
 
         public static void TickFreePose()
         {
-            if (Global.code == null || Global.code.uiFreePose == null || !Global.code.uiFreePose.gameObject.activeInHierarchy)
-                return;
+            if (Global.code == null) return;
+
+            bool isFreePoseOpen = Global.code.uiFreePose != null && Global.code.uiFreePose.gameObject.activeInHierarchy;
 
             if (Time.time < _nextFreePoseSampleTime) return;
             float dt = Mathf.Max(0.01f, Time.time - (_nextFreePoseSampleTime - SampleInterval));
             _nextFreePoseSampleTime = Time.time + SampleInterval;
 
             _freePoseBuffer.Clear();
-            var uiFreePose = Global.code.uiFreePose;
 
-            if (uiFreePose.characters != null && uiFreePose.characters.items != null)
+            // 1. Участники из открытого редактора Free Pose
+            if (isFreePoseOpen)
             {
-                for (int i = 0; i < uiFreePose.characters.items.Count; i++)
+                var uiFreePose = Global.code.uiFreePose;
+                if (uiFreePose.characters != null && uiFreePose.characters.items != null)
                 {
-                    var tr = uiFreePose.characters.items[i] as Transform;
-                    if (tr == null || !tr.gameObject.activeInHierarchy) continue;
-                    var cc = tr.GetComponent<CharacterCustomization>();
-                    if (cc != null && !_freePoseBuffer.Contains(cc))
-                        _freePoseBuffer.Add(cc);
+                    for (int i = 0; i < uiFreePose.characters.items.Count; i++)
+                    {
+                        var tr = uiFreePose.characters.items[i] as Transform;
+                        if (tr == null || !tr.gameObject.activeInHierarchy) continue;
+                        var cc = tr.GetComponent<CharacterCustomization>();
+                        if (cc != null && !_freePoseBuffer.Contains(cc))
+                            _freePoseBuffer.Add(cc);
+                    }
+                }
+
+                if (uiFreePose.selectedCharacter != null)
+                {
+                    var selCc = uiFreePose.selectedCharacter.GetComponent<CharacterCustomization>();
+                    if (selCc != null && !_freePoseBuffer.Contains(selCc))
+                        _freePoseBuffer.Add(selCc);
                 }
             }
 
-            if (uiFreePose.selectedCharacter != null)
-            {
-                var selCc = uiFreePose.selectedCharacter.GetComponent<CharacterCustomization>();
-                if (selCc != null && !_freePoseBuffer.Contains(selCc))
-                    _freePoseBuffer.Add(selCc);
-            }
+            // 2. Участники, зарегистрированные из LivingCompanions (Carry, поцелуи, позы и анимации)
+            LoveKinematicBridge.FillStandaloneActors(_freePoseBuffer);
+
+            // 3. Ближайшие актёры, сидящие/лежащие на мебели (если с ними взаимодействуют в Free Pose или Carry)
+            LoveKinematicBridge.AppendNearbyFurnitureActors(_freePoseBuffer, 2.5f);
 
             if (_freePoseBuffer.Count < 2) return;
 
