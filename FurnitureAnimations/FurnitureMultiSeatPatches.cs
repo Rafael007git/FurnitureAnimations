@@ -378,9 +378,15 @@ namespace FurnitureAnimations
         private static void OnInspectClicked()
         {
             var uiCombat = Global.code != null ? Global.code.uiCombat : null;
-            if (uiCombat != null && uiCombat.interactionOptionsPanel != null)
+            if (uiCombat != null)
             {
-                uiCombat.interactionOptionsPanel.SetActive(false);
+                if (uiCombat.interactionOptionsPanel != null)
+                    uiCombat.interactionOptionsPanel.SetActive(false);
+
+                uiCombat.HidePrompt();
+                uiCombat.HideHint();
+                if (uiCombat.hud != null)
+                    uiCombat.hud.SetActive(false);
             }
 
             SetCustomButtonsVisible(false);
