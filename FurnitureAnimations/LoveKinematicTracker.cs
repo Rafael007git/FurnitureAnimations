@@ -190,6 +190,26 @@ namespace FurnitureAnimations
             );
         }
 
+        public static string GetTrackingDebugStatus(CharacterCustomization actor)
+        {
+            if (actor == null) return "Off";
+
+            bool isFurn = IsFurnitureLocked(actor) || actor.interactingObject != null;
+            bool isStandalone = _standaloneTrackCounts.TryGetValue(actor, out int count) && count > 0;
+            bool isFreePose = Global.code != null &&
+                              Global.code.uiFreePose != null &&
+                              Global.code.uiFreePose.gameObject.activeInHierarchy &&
+                              LoveKinematicTracker._freePoseBuffer.Contains(actor);
+
+            if (!isFurn && !isStandalone && !isFreePose)
+                return "Off";
+
+            if (isStandalone && isFurn) return $"ON (Furn+Anim:{count})";
+            if (isStandalone) return $"ON (Anim:{count})";
+            if (isFurn) return "ON (Furniture)";
+            return "ON (FreePose)";
+        }
+
     }
 
     public static class LoveKinematicTracker
